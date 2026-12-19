@@ -1,0 +1,14 @@
+# Xcode
+*.xcodeproj/
+xcuserdata/
+DerivedData/
+build/
+.swiftpm/
+
+# 생성물 (scripts/build-libssh2.sh 로 다시 만듦)
+Vendor/.build/
+Vendor/CLibSSH2.xcframework/
+
+# 기타
+.DS_Store
+.claude/settings.local.json

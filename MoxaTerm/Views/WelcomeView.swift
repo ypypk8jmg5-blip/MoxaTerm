@@ -1,0 +1,173 @@
+import SwiftUI
+
+/// 열린 탭이 없을 때 보이는 시작 화면. 처음 쓰는 사람도 바로 할 일을 찾을 수 있게 큰 버튼으로 보여 준다.
+struct WelcomeView: View {
+    @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var store: SessionStore
+    @EnvironmentObject var layouts: LayoutStore
+    @State private var address = ""
+    @State private var invalid = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("MoxaTerm").font(.system(size: 34, weight: .bold))
+                        .accessibilityAddTraits(.isHeader)
+                    Text("SSH 터미널 · SFTP 파일 전송 · 화면 분할을 한 창에서")
+                        .font(.title3).foregroundStyle(.secondary)
+                }
+
+                // 빠른 접속
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("바로 접속").font(.headline).accessibilityAddTraits(.isHeader)
+                    HStack {
+                        TextField("사용자@서버:포트", text: $address, prompt: Text(verbatim: "예: root@192.168.0.10  또는  user@example.com:2222"))
+                            .textFieldStyle(.roundedBorder)
+                            .font(.title3)
+                            .focused($focused)
+                            .onSubmit(connect)
+                            .accessibilityLabel("접속할 서버 주소")
+                        Button("접속", action: connect)
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+                            .disabled(address.isEmpty)
+                    }
+                    if invalid {
+                        Label("주소 형식을 확인하세요. 예: user@host 또는 user@host:2222", systemImage: "exclamationmark.circle")
+                            .foregroundStyle(.red)
+                    }
+                }
+
+                // 큰 버튼
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 12)], spacing: 12) {
+                    BigButton(symbol: "plus.rectangle.on.rectangle", title: "새 세션 만들기", detail: "서버 정보를 저장하고 자동 로그인", shortcut: "⌘⇧N") {
+                        workspace.newSession()
+                    }
+                    BigButton(symbol: "terminal", title: "이 Mac 의 터미널", detail: "로컬 셸 열기", shortcut: "⌘T") {
+                        workspace.open(nil)
+                    }
+                    BigButton(symbol: "doc.text.magnifyingglass", title: "~/.ssh/config 가져오기", detail: "이미 쓰던 SSH 설정을 세션으로", shortcut: nil) {
+                        workspace.sidebarMode = .sessions
+                        workspace.showSidebar = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NotificationCenter.default.post(name: .moxaImportSSHConfig, object: nil) }
+                    }
+                    BigButton(symbol: "square.and.arrow.down", title: "MobaXterm 가져오기", detail: ".mxtsessions 파일에서", shortcut: nil) {
+                        workspace.sidebarMode = .sessions
+                        workspace.showSidebar = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NotificationCenter.default.post(name: .moxaImportMobaXterm, object: nil) }
+                    }
+                }
+
+                if !store.recent.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("최근 접속").font(.headline).accessibilityAddTraits(.isHeader)
+                        ForEach(store.recent) { p in
+                            Button { workspace.open(p) } label: {
+                                HStack {
+                                    Image(systemName: "server.rack")
+                                    VStack(alignment: .leading) {
+                                        Text(p.displayName).font(.body.weight(.medium))
+                                        Text(p.address).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if let d = p.lastConnected {
+                                        Text(d.formatted(.relative(presentation: .named))).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                                }
+                                .padding(10)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
+                            .accessibilityLabel("\(p.displayName)에 접속, \(p.address)")
+                        }
+                    }
+                }
+
+                if !layouts.layouts.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("저장된 레이아웃").font(.headline).accessibilityAddTraits(.isHeader)
+                        HStack {
+                            ForEach(layouts.layouts) { l in
+                                Button {
+                                    workspace.openLayout(l)
+                                } label: {
+                                    Label("\(l.name) (\(l.root.paneCount))", systemImage: "rectangle.split.2x2")
+                                }
+                                .contextMenu {
+                                    Button("삭제", role: .destructive) { layouts.delete(l.id) }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("알아두면 편한 기능").font(.headline).accessibilityAddTraits(.isHeader)
+                    Tip(keys: "⌘D / ⌘⇧D", text: "지금 패널을 오른쪽 / 아래로 나눠 같은 서버에 하나 더 접속")
+                    Tip(keys: "⌘⌥ + 방향키", text: "옆 패널로 이동")
+                    Tip(keys: "⌘⌥A", text: "이 탭의 모든 패널에 같은 명령 입력 (브로드캐스트)")
+                    Tip(keys: "⌘⇧↩", text: "지금 패널만 크게 보기 / 되돌리기")
+                    Tip(keys: "⌘/", text: "모든 단축키 보기")
+                    Text("접속창은 최대 \(AppSettings.maxPanes)개까지 동시에 열 수 있습니다.")
+                        .font(.callout).foregroundStyle(.secondary).padding(.top, 4)
+                }
+            }
+            .padding(36)
+            .frame(maxWidth: 760, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .onAppear { focused = true }
+    }
+
+    private func connect() {
+        if workspace.connectQuick(address) { address = ""; invalid = false } else { invalid = true }
+    }
+}
+
+struct BigButton: View {
+    let symbol: String
+    let title: String
+    let detail: String
+    let shortcut: String?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: symbol).font(.title2).foregroundStyle(Color.accentColor)
+                    Spacer()
+                    if let shortcut {
+                        Text(shortcut).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    }
+                }
+                Text(title).font(.headline)
+                Text(detail).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 100, alignment: .topLeading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.2)))
+        .accessibilityLabel(title)
+        .accessibilityHint(detail + (shortcut.map { ", 단축키 \($0)" } ?? ""))
+    }
+}
+
+struct Tip: View {
+    let keys: String
+    let text: String
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(keys).font(.callout.monospaced()).frame(width: 120, alignment: .leading)
+            Text(text).font(.callout)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}

@@ -1,0 +1,63 @@
+# XcodeGen 설정. 프로젝트 파일은 생성물이므로 `xcodegen generate`로 만든다.
+name: MoxaTerm
+options:
+  bundleIdPrefix: com.moxaterm
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+  # 화면 글이 한국어이므로 메뉴 막대의 시스템 항목(파일·편집·윈도우·닫기 등)도 한국어로 나오게 한다
+  developmentLanguage: ko
+
+packages:
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    exactVersion: 1.99.6
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  MoxaTerm:
+    type: application
+    platform: macOS
+    sources:
+      - path: MoxaTerm
+    dependencies:
+      - package: SwiftTerm
+      - framework: Vendor/CLibSSH2.xcframework
+        embed: false
+      - sdk: libz.tbd
+    preBuildScripts:
+      - name: Check CLibSSH2
+        script: |
+          if [ ! -d "${SRCROOT}/Vendor/CLibSSH2.xcframework" ]; then
+            echo "error: Vendor/CLibSSH2.xcframework 없음. scripts/build-libssh2.sh 를 먼저 실행하세요."
+            exit 1
+          fi
+        basedOnDependencyAnalysis: false
+    info:
+      path: MoxaTerm/Info.plist
+      properties:
+        CFBundleDisplayName: MoxaTerm
+        CFBundleDevelopmentRegion: ko
+        CFBundleLocalizations: [ko]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.developer-tools
+        NSHumanReadableCopyright: ""
+    entitlements:
+      path: MoxaTerm/MoxaTerm.entitlements
+      properties:
+        # ~/.ssh 접근과 로컬 셸 실행을 위해 샌드박스를 쓰지 않는다
+        com.apple.security.app-sandbox: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.moxaterm.MoxaTerm
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "-"
+        ENABLE_HARDENED_RUNTIME: YES
+        GENERATE_INFOPLIST_FILE: NO

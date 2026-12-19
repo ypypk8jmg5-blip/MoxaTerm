@@ -1,0 +1,314 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct MainView: View {
+    @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var store: SessionStore
+    @ObservedObject var prompts = PromptCenter.shared
+    @ObservedObject var settings = AppSettings.shared
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+
+    var body: some View {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            SidebarView()
+                .navigationSplitViewColumnWidth(min: 240, ideal: 300, max: 520)
+        } detail: {
+            VStack(spacing: 0) {
+                if workspace.tabs.isEmpty {
+                    WelcomeView()
+                } else {
+                    TabBar()
+                    Divider()
+                    if let tab = workspace.selectedTab {
+                        TabContentView(tab: tab)
+                            .id(tab.id)
+                    }
+                }
+                Divider()
+                StatusBar()
+            }
+            .sheet(item: Binding(get: { prompts.current }, set: { if $0 == nil { prompts.respond(nil) } })) { req in
+                PromptSheet(request: req)
+            }
+        }
+        .toolbar { MainToolbar() }
+        .sheet(item: $workspace.editingProfile) { p in
+            SessionEditor(profile: p)
+        }
+        .sheet(isPresented: $workspace.showShortcuts) { ShortcutsHelpView() }
+        .sheet(isPresented: $workspace.showSaveLayout) { SaveLayoutSheet() }
+        .sheet(isPresented: $workspace.showQuickConnect) { QuickConnectSheet() }
+        .controlSize(settings.largeUI ? .large : .regular)
+        .environment(\.uiScale, settings.largeUI ? 1.35 : 1)
+        .onChange(of: workspace.showSidebar) { _, show in columnVisibility = show ? .all : .detailOnly }
+        .onChange(of: columnVisibility) { _, v in workspace.showSidebar = v != .detailOnly }
+        .navigationTitle(workspace.focusedPane?.displayName ?? "MoxaTerm")
+    }
+}
+
+// MARK: - 툴바
+
+struct MainToolbar: ToolbarContent {
+    @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var layouts: LayoutStore
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            QuickConnectField()
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button { workspace.newSession() } label: { Label("새 세션", systemImage: "plus.rectangle.on.rectangle") }
+                .help("새 세션 만들기 (⌘⇧N)")
+            Button { workspace.open(nil) } label: { Label("로컬 터미널", systemImage: "terminal") }
+                .help("이 Mac 의 터미널 열기 (⌘T)")
+            Menu {
+                Button("오른쪽으로 분할  ⌘D") { workspace.split(axis: .horizontal) }
+                Button("아래로 분할  ⌘⇧D") { workspace.split(axis: .vertical) }
+                Divider()
+                Button("패널 최대화 / 복원  ⌘⇧↩") { workspace.toggleZoom() }
+                Button("크기 균등하게  ⌘⌥E") { workspace.selectedTab?.equalize() }
+                Divider()
+                Button("현재 탭 레이아웃 저장…") { workspace.showSaveLayout = true }
+                if !layouts.layouts.isEmpty {
+                    Menu("저장된 레이아웃 열기") {
+                        ForEach(layouts.layouts) { l in
+                            Button("\(l.name) (패널 \(l.root.paneCount)개)") { workspace.openLayout(l) }
+                        }
+                    }
+                }
+            } label: {
+                Label("분할", systemImage: "rectangle.split.2x2")
+            }
+            .help("화면 분할과 레이아웃")
+            BroadcastMenu()
+        }
+    }
+}
+
+struct BroadcastMenu: View {
+    @EnvironmentObject var workspace: Workspace
+
+    var body: some View {
+        let mode = workspace.selectedTab?.broadcast ?? .off
+        Menu {
+            Picker("입력 브로드캐스트", selection: Binding(get: { mode }, set: { workspace.setBroadcast($0) })) {
+                Text("끔  ⌘⌥O").tag(BroadcastMode.off)
+                Text("같은 그룹에만  ⌘⌥G").tag(BroadcastMode.group)
+                Text("이 탭의 모든 패널  ⌘⌥A").tag(BroadcastMode.all)
+            }
+            .pickerStyle(.inline)
+            Divider()
+            if let pane = workspace.focusedPane {
+                Menu("선택한 패널의 그룹") {
+                    Button("그룹 없음") { pane.group = nil; workspace.objectWillChange.send() }
+                    ForEach(0..<BroadcastGroup.count, id: \.self) { g in
+                        Button(BroadcastGroup.name(g) + "  ⌃⌘\(g + 1)") { pane.group = g; workspace.objectWillChange.send() }
+                    }
+                }
+            }
+        } label: {
+            Label(mode == .off ? "브로드캐스트" : "브로드캐스트: \(mode.label)",
+                  systemImage: mode == .off ? "dot.radiowaves.left.and.right" : "dot.radiowaves.forward")
+        }
+        .help("여러 패널에 같은 입력을 동시에 보내기 (MultiExec)")
+        .foregroundStyle(mode == .off ? Color.primary : Color.orange)
+    }
+}
+
+// MARK: - 빠른 접속
+
+/// ⌘L 로 여는 빠른 접속 창. 크게, 예시와 함께 보여 준다.
+struct QuickConnectSheet: View {
+    @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var store: SessionStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var invalid = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("빠른 접속").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            TextField("사용자@서버:포트", text: $text, prompt: Text(verbatim: "예: root@192.168.0.10  또는  ssh -p 2222 user@host"))
+                .textFieldStyle(.roundedBorder)
+                .font(.title3)
+                .focused($focused)
+                .onSubmit(connect)
+                .accessibilityLabel("접속할 서버 주소")
+            if invalid {
+                Label("주소 형식을 확인하세요. 예: user@host:2222", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+            } else {
+                Text("저장하지 않고 바로 접속합니다. 접속한 뒤 패널 메뉴에서 ‘세션 목록에 저장’을 고를 수 있습니다.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            let recent = store.recent
+            if !recent.isEmpty {
+                Text("최근 접속").font(.headline)
+                ForEach(recent) { p in
+                    Button {
+                        workspace.open(p)
+                        dismiss()
+                    } label: {
+                        Label("\(p.displayName)  —  \(p.address)", systemImage: "server.rack")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+            HStack {
+                Spacer()
+                Button("취소", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("접속", action: connect)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+        .onAppear { focused = true }
+    }
+
+    private func connect() {
+        if workspace.connectQuick(text) {
+            dismiss()
+        } else {
+            invalid = true
+            announce("주소 형식이 올바르지 않습니다")
+        }
+    }
+}
+
+struct QuickConnectField: View {
+    @EnvironmentObject var workspace: Workspace
+    @State private var text = ""
+    @State private var invalid = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "bolt.fill").foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField("빠른 접속: 사용자@서버:포트  (⌘L)", text: $text)
+                .textFieldStyle(.plain)
+                .focused($focused)
+                .onSubmit(connect)
+                .accessibilityLabel("빠른 접속 주소")
+                .accessibilityHint("예: root@192.168.0.10 또는 user@host:2222 를 입력하고 Return")
+            if !text.isEmpty {
+                Button("접속", action: connect)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .frame(minWidth: 180, idealWidth: 380, maxWidth: 460)
+        .background(RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: .textBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(invalid ? Color.red : Color.secondary.opacity(0.3)))
+        .onChange(of: workspace.quickConnectFocus) { _, v in
+            if v { focused = true; workspace.quickConnectFocus = false }
+        }
+        .help("사용자@서버:포트 형식으로 입력하고 Return. 'ssh -p 2222 user@host' 형식도 됩니다.")
+    }
+
+    private func connect() {
+        if workspace.connectQuick(text) {
+            text = ""
+            invalid = false
+        } else {
+            invalid = true
+            announce("주소 형식이 올바르지 않습니다")
+        }
+    }
+}
+
+// MARK: - 상태 표시줄
+
+struct StatusBar: View {
+    @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var transfers: TransferManager
+    @Environment(\.uiScale) private var scale
+
+    var body: some View {
+        HStack(spacing: 14) {
+            if let pane = workspace.focusedPane {
+                PaneStatusLabel(pane: pane)
+            } else {
+                Text("열린 접속창 없음").foregroundStyle(.secondary)
+            }
+            Spacer()
+            if transfers.activeCount > 0 {
+                Button {
+                    workspace.sidebarMode = .files
+                    workspace.showSidebar = true
+                } label: {
+                    Label("전송 \(transfers.activeCount)건", systemImage: "arrow.up.arrow.down")
+                }
+                .buttonStyle(.borderless)
+                .help("파일 전송 진행 중 — 클릭하면 파일 패널로 이동")
+            }
+            if let tab = workspace.selectedTab, tab.broadcast != .off {
+                Label("브로드캐스트: \(tab.broadcast.label)", systemImage: "dot.radiowaves.left.and.right")
+                    .foregroundStyle(.orange)
+            }
+            Label("접속창 \(workspace.paneCount)/\(AppSettings.maxPanes)", systemImage: "square.grid.2x2")
+                .foregroundStyle(workspace.paneCount >= AppSettings.maxPanes ? Color.red : Color.secondary)
+                .help("동시에 열 수 있는 접속창은 최대 \(AppSettings.maxPanes)개입니다")
+        }
+        .font(.system(size: 11 * scale))
+        .padding(.horizontal, 10)
+        .frame(height: 24 * scale)
+        .background(Color(nsColor: .windowBackgroundColor))
+        // .combine 뒤에 라벨을 붙이면 내용이 가려져 ‘상태 표시줄’만 읽힌다. 묶음 이름만 주고 내용은 각각 읽게 한다.
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("상태 표시줄")
+    }
+}
+
+struct PaneStatusLabel: View {
+    @ObservedObject var pane: TerminalPane
+    var body: some View {
+        HStack(spacing: 10) {
+            Label(pane.status.label, systemImage: pane.status.symbol)
+            Text(pane.subtitle).foregroundStyle(.secondary)
+            Text("\(pane.cols)×\(pane.rows)").foregroundStyle(.secondary).monospacedDigit()
+                .accessibilityLabel("\(pane.cols)열 \(pane.rows)줄")
+        }
+    }
+}
+
+// MARK: - 레이아웃 저장
+
+struct SaveLayoutSheet: View {
+    @EnvironmentObject var workspace: Workspace
+    @Environment(\.dismiss) var dismiss
+    @State private var name = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("레이아웃 저장").font(.title3.bold())
+            Text("현재 탭의 분할 모양과 각 패널의 세션·그룹을 저장합니다. 나중에 툴바의 ‘분할’ 메뉴나 시작 화면에서 한 번에 다시 열 수 있습니다.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            TextField("이름 (예: 웹 서버 4대)", text: $name)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit(save)
+            HStack {
+                Spacer()
+                Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("저장", action: save).keyboardShortcut(.defaultAction).disabled(name.isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+        .onAppear { name = workspace.selectedTab?.title ?? "" }
+    }
+
+    private func save() {
+        guard !name.isEmpty else { return }
+        workspace.saveCurrentLayout(name: name)
+        dismiss()
+    }
+}
