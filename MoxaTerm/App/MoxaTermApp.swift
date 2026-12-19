@@ -4,11 +4,11 @@ import SwiftUI
 @MainActor
 final class AppModel: ObservableObject {
     let store = SessionStore()
-    let layouts = LayoutStore()
+    let workspaces = WorkspaceStore()
     let workspace: Workspace
 
     init() {
-        workspace = Workspace(store: store, layouts: layouts)
+        workspace = Workspace(store: store, workspaces: workspaces)
     }
 }
 
@@ -27,7 +27,7 @@ struct MoxaTermApp: App {
             MainView()
                 .environmentObject(model.workspace)
                 .environmentObject(model.store)
-                .environmentObject(model.layouts)
+                .environmentObject(model.workspaces)
                 .environmentObject(model.workspace.transfers)
                 .environmentObject(model.workspace.tunnels)
                 .frame(minWidth: 900, minHeight: 560)
@@ -45,6 +45,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var workspace: Workspace?
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// 다음 실행 때 그대로 다시 열 수 있도록 종료 직전 화면을 기록한다
+    @MainActor
+    func applicationWillTerminate(_ notification: Notification) {
+        workspace?.rememberLastWorkspace()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.freeCommandW()

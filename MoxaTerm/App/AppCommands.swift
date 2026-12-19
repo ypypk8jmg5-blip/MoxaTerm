@@ -20,6 +20,9 @@ struct AppCommands: Commands {
             Button("탭 닫기") { if let t = workspace.selectedTab { workspace.closeTab(t) } }
                 .keyboardShortcut("w", modifiers: [.command, .shift])
             Divider()
+            WorkspaceOpenMenu(store: workspace.workspaces, workspace: workspace)
+            Button("작업 공간 저장…") { workspace.showSaveWorkspace = true }
+            Divider()
             Button("~/.ssh/config 에서 세션 가져오기") {
                 workspace.sidebarMode = .sessions
                 workspace.showSidebar = true
@@ -69,6 +72,7 @@ struct AppCommands: Commands {
                 .keyboardShortcut("d", modifiers: [.command, .shift])
             Button("패널 최대화 / 복원") { workspace.toggleZoom() }
                 .keyboardShortcut(.return, modifiers: [.command, .shift])
+            ScriptRunMenu(workspace: workspace)
             Button("크기 균등하게") { workspace.selectedTab?.equalize() }
                 .keyboardShortcut("e", modifiers: [.command, .option])
             Divider()
@@ -90,7 +94,7 @@ struct AppCommands: Commands {
                     .keyboardShortcut(KeyEquivalent(Character("\(i)")), modifiers: .command)
             }
             Divider()
-            Button("현재 탭 레이아웃 저장…") { workspace.showSaveLayout = true }
+            Button("작업 공간 저장…") { workspace.showSaveWorkspace = true }
                 .keyboardShortcut("s", modifiers: [.command, .option])
         }
 
@@ -142,7 +146,7 @@ struct ShortcutsHelpView: View {
                   ("⌘R", "다시 연결 (끊긴 패널에서 Enter 도 됨)"), ("⌘W", "패널 닫기"), ("⌘⇧W", "탭 닫기")]),
         ("화면 분할 (Terminator)", [("⌘D", "오른쪽으로 분할"), ("⌘⇧D", "아래로 분할"), ("⌘⇧↩", "패널 최대화 / 복원"),
                                    ("⌘⌥E", "크기 균등하게"), ("⌘⌥ ←→↑↓", "옆 패널로 이동"), ("⌘1…9", "탭 바로 가기"),
-                                   ("⌘⇧[ / ⌘⇧]", "이전 / 다음 탭"), ("⌘⌥S", "레이아웃 저장"),
+                                   ("⌘⇧[ / ⌘⇧]", "이전 / 다음 탭"), ("⌘⌥S", "작업 공간 저장 (탭·분할·연결)"),
                                    ("제목 막대 끌기", "다른 패널과 위치 바꾸기")]),
         ("브로드캐스트 (여러 서버에 같은 입력)", [("⌘⌥A", "이 탭의 모든 패널"), ("⌘⌥G", "같은 그룹에만"), ("⌘⌥O", "끄기"),
                                      ("⌃⌘1…6", "선택한 패널을 그룹 1~6 으로"), ("⌃⌘0", "그룹 해제")]),
@@ -179,5 +183,43 @@ struct ShortcutsHelpView: View {
             }
         }
         .frame(width: 620, height: min(640, height))
+    }
+}
+
+/// 파일 › 작업 공간 열기 — 저장 목록이 바뀌면 메뉴도 바로 바뀌도록 별도 뷰로 둔다
+struct WorkspaceOpenMenu: View {
+    @ObservedObject var store: WorkspaceStore
+    let workspace: Workspace
+
+    var body: some View {
+        Menu("작업 공간 열기") {
+            if let last = store.last {
+                Button("마지막 작업 공간 (\(last.summary))") { workspace.restore(last) }
+                if !store.saved.isEmpty { Divider() }
+            }
+            ForEach(store.saved) { w in
+                Button("\(w.name)  —  \(w.summary)") { workspace.restore(w) }
+            }
+            if store.saved.isEmpty && store.last == nil {
+                Text("저장된 작업 공간이 없습니다")
+            }
+        }
+    }
+}
+
+/// 패널 › 스크립트 실행 — 보관함의 스크립트를 지금 패널에서 실행
+struct ScriptRunMenu: View {
+    @ObservedObject var store = ScriptStore.shared
+    let workspace: Workspace
+
+    var body: some View {
+        Menu("스크립트 실행") {
+            ForEach(store.scripts) { sc in
+                Button(sc.name) { workspace.focusedPane?.runScript(sc) }
+            }
+            if store.scripts.isEmpty { Text("저장된 스크립트가 없습니다 (설정 › 스크립트)") }
+            Divider()
+            SettingsLink { Text("스크립트 관리…") }
+        }
     }
 }

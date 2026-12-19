@@ -28,12 +28,16 @@ struct RemoteFile: Identifiable, Hashable {
 /// 모든 libssh2 호출은 직렬 큐 하나에서 블로킹으로 실행한다.
 final class SFTPClient: @unchecked Sendable {
     let config: SSHConnectConfig
-    private let interaction: SSHInteraction
+    let interaction: SSHInteraction
     private let queue: DispatchQueue
-    private var ssh: SSHSession?
-    private var sftp: OpaquePointer?
+    private(set) var ssh: SSHSession?
+    private(set) var sftp: OpaquePointer?
+    /// 서버에 scp 가 있는지 확인한 결과 (연결마다 한 번, FastTransfer.scpAvailable)
+    var scpProbe: Bool?
 
     init(config: SSHConnectConfig, interaction: SSHInteraction, label: String) {
+        var config = config
+        config.preferFastCiphers = true
         self.config = config
         self.interaction = interaction
         self.queue = DispatchQueue(label: "sftp.\(label).\(config.host)", qos: .userInitiated)
@@ -64,7 +68,21 @@ final class SFTPClient: @unchecked Sendable {
         }
     }
 
-    private var isSocketError: Bool {
+    /// 이미 다른 큐(전송 스레드)에서 돌고 있을 때 이 연결로 블로킹 작업을 한다. 병렬 전송의 보조 연결이 쓴다.
+    func runSync<T>(_ body: (SFTPClient) throws -> T) throws -> T {
+        try queue.sync {
+            do {
+                try self.ensureConnected()
+                return try body(self)
+            } catch {
+                if case SSHError.closed = error { self.reset() }
+                if self.ssh?.session == nil || self.isSocketError { self.reset() }
+                throw error
+            }
+        }
+    }
+
+    var isSocketError: Bool {
         guard let ssh else { return true }
         let e = ssh.lastErrno
         return e == LIBSSH2_ERROR_SOCKET_SEND || e == LIBSSH2_ERROR_SOCKET_RECV || e == LIBSSH2_ERROR_SOCKET_DISCONNECT
@@ -72,6 +90,7 @@ final class SFTPClient: @unchecked Sendable {
     }
 
     private func reset() {
+        scpProbe = nil
         if let sftp { libssh2_sftp_shutdown(sftp) }
         sftp = nil
         ssh?.close()
@@ -96,7 +115,7 @@ final class SFTPClient: @unchecked Sendable {
         sftp = h
     }
 
-    private func error(_ what: String, _ path: String) -> SSHError {
+    func error(_ what: String, _ path: String) -> SSHError {
         var detail = ssh?.lastError ?? ""
         if let sftp, ssh?.lastErrno == LIBSSH2_ERROR_SFTP_PROTOCOL {
             switch libssh2_sftp_last_error(sftp) {

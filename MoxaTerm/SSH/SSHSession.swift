@@ -58,6 +58,8 @@ struct SSHConnectConfig {
     var auth: AuthMethod
     var keyPath: String
     var timeout: TimeInterval = 15
+    /// 대용량 전송용 연결: 하드웨어 가속(AES-NI, Apple Silicon)되는 AES-GCM 을 먼저 협상한다
+    var preferFastCiphers = false
 }
 
 /// 인증 중 알아낸 비밀값. 같은 프로필의 다음 연결(SFTP, 분할 등)에서 다시 묻지 않도록 메모리에 둔다.
@@ -115,6 +117,12 @@ final class SSHSession {
         libssh2_session_last_error(session, &msg, &len, 0)
         if let msg, len > 0 { return String(cString: msg) }
         return "알 수 없는 오류"
+    }
+
+    /// 협상된 암호 (서버 → 클라이언트 방향)
+    var cipher: String {
+        guard let session, let p = libssh2_session_methods(session, LIBSSH2_METHOD_CRYPT_SC) else { return "" }
+        return String(cString: p)
     }
 
     var lastErrno: Int32 {
@@ -183,6 +191,12 @@ final class SSHSession {
         guard let session else { throw SSHError.handshake("세션을 만들 수 없음") }
         libssh2_session_set_blocking(session, 1)
         libssh2_session_set_timeout(session, Int(config.timeout * 1000))
+        if config.preferFastCiphers {
+            // 서버가 모르면 뒤의 것으로 넘어가므로 호환성은 그대로다
+            let order = "aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,aes256-ctr,chacha20-poly1305@openssh.com,aes192-ctr"
+            _ = libssh2_session_method_pref(session, LIBSSH2_METHOD_CRYPT_CS, order)
+            _ = libssh2_session_method_pref(session, LIBSSH2_METHOD_CRYPT_SC, order)
+        }
         // 압축은 느린 회선에서 유리하지만 기본은 끈다. 키 교환 실패 시 메시지를 알 수 있도록 기다린다.
         if libssh2_session_handshake(session, libssh2_socket_t(sock)) != 0 {
             throw SSHError.handshake(lastError)

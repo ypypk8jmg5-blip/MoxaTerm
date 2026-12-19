@@ -4,7 +4,7 @@ import SwiftUI
 struct WelcomeView: View {
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var store: SessionStore
-    @EnvironmentObject var layouts: LayoutStore
+    @EnvironmentObject var workspaces: WorkspaceStore
     @State private var address = ""
     @State private var invalid = false
     @FocusState private var focused: Bool
@@ -87,20 +87,16 @@ struct WelcomeView: View {
                     }
                 }
 
-                if !layouts.layouts.isEmpty {
+                if !workspaces.saved.isEmpty || workspaces.last != nil {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("저장된 레이아웃").font(.headline).accessibilityAddTraits(.isHeader)
-                        HStack {
-                            ForEach(layouts.layouts) { l in
-                                Button {
-                                    workspace.openLayout(l)
-                                } label: {
-                                    Label("\(l.name) (\(l.root.paneCount))", systemImage: "rectangle.split.2x2")
-                                }
-                                .contextMenu {
-                                    Button("삭제", role: .destructive) { layouts.delete(l.id) }
-                                }
-                            }
+                        Text("작업 공간").font(.headline).accessibilityAddTraits(.isHeader)
+                        Text("저장해 둔 탭·분할 배치와 연결을 그대로 다시 엽니다.")
+                            .font(.callout).foregroundStyle(.secondary)
+                        if let last = workspaces.last {
+                            WorkspaceRow(profile: last, isLast: true)
+                        }
+                        ForEach(workspaces.saved) { w in
+                            WorkspaceRow(profile: w, isLast: false)
                         }
                     }
                 }
@@ -169,5 +165,73 @@ struct Tip: View {
             Text(text).font(.callout)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// 시작 화면의 작업 공간 한 줄: 누르면 열기, 메뉴로 이름 바꾸기·삭제
+struct WorkspaceRow: View {
+    let profile: WorkspaceProfile
+    let isLast: Bool
+    @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var workspaces: WorkspaceStore
+    @State private var confirmDelete = false
+    @State private var renaming = false
+    @State private var newName = ""
+
+    private var title: String { isLast ? "마지막 작업 공간 (종료 직전)" : profile.name }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button {
+                workspace.restore(profile)
+            } label: {
+                HStack {
+                    Image(systemName: isLast ? "clock.arrow.circlepath" : "rectangle.split.2x2")
+                        .frame(width: 22)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                        Text("\(profile.summary) · \(profile.savedAt.formatted(.relative(presentation: .named)))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").foregroundStyle(.tertiary).accessibilityHidden(true)
+                }
+                .padding(.vertical, 6)
+                .padding(.horizontal, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
+            .help("이 배치와 연결을 다시 엽니다")
+            .accessibilityLabel("\(title) 열기, \(profile.summary)")
+            .contextMenu { menuItems }
+            .accessibilityActions { menuItems }
+        }
+        .confirmationDialog("‘\(profile.name)’ 작업 공간을 지울까요?", isPresented: $confirmDelete) {
+            Button("삭제", role: .destructive) { workspaces.delete(profile.id) }
+        } message: {
+            Text("저장된 배치만 지워집니다. 세션 목록과 서버에는 영향이 없습니다.")
+        }
+        .alert("작업 공간 이름 바꾸기", isPresented: $renaming) {
+            TextField("새 이름", text: $newName)
+            Button("바꾸기") { workspaces.rename(profile.id, to: newName) }
+            Button("취소", role: .cancel) {}
+        }
+    }
+
+    @ViewBuilder private var menuItems: some View {
+        Button("열기") { workspace.restore(profile) }
+        if !isLast {
+            Button("이름 바꾸기…") { newName = profile.name; renaming = true }
+            Button("삭제…", role: .destructive) { confirmDelete = true }
+        } else {
+            Button("이름 붙여 저장…") {
+                var copy = profile
+                copy.id = UUID()
+                copy.name = "작업 공간 \(profile.savedAt.formatted(date: .abbreviated, time: .shortened))"
+                workspaces.add(copy)
+            }
+        }
     }
 }

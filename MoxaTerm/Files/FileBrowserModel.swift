@@ -167,12 +167,16 @@ final class FileBrowserModel: ObservableObject {
 
     // MARK: 전송
 
+    /// 세션을 편집하면 패널의 profile 이 바뀐다. 전송 방식은 언제나 지금 값을 쓴다.
+    private var currentProfile: SessionProfile { pane?.profile ?? profile }
+
     func upload(_ urls: [URL], into dir: String? = nil) {
         guard let transfers = pane?.workspace?.transfers else { return }
         let target = dir ?? path
         for u in urls {
             let remote = (target == "/" ? "" : target) + "/" + u.lastPathComponent
-            let item = TransferItem(direction: .upload, localURL: u, remotePath: remote, client: transferClient, serverName: profile.displayName)
+            let item = TransferItem(direction: .upload, localURL: u, remotePath: remote, client: transferClient, serverName: profile.displayName,
+                                    method: currentProfile.transferMethod, streams: currentProfile.parallelStreams)
             item.onComplete = { [weak self] in if self?.path == target { self?.refresh() } }
             transfers.enqueue(item)
         }
@@ -183,7 +187,8 @@ final class FileBrowserModel: ObservableObject {
         let dest = folder ?? URL(fileURLWithPath: AppSettings.shared.downloadFolder)
         for f in list {
             let local = Self.uniqueURL(dest.appendingPathComponent(f.name))
-            let item = TransferItem(direction: .download, localURL: local, remotePath: f.path, client: transferClient, serverName: profile.displayName)
+            let item = TransferItem(direction: .download, localURL: local, remotePath: f.path, client: transferClient, serverName: profile.displayName,
+                                    method: currentProfile.transferMethod, streams: currentProfile.parallelStreams)
             transfers.enqueue(item)
         }
     }

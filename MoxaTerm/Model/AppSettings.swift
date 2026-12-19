@@ -23,6 +23,8 @@ final class AppSettings: ObservableObject {
     @Published var downloadFolder: String { didSet { d.set(downloadFolder, forKey: "downloadFolder") } }
     @Published var autoShowFiles: Bool { didSet { d.set(autoShowFiles, forKey: "autoShowFiles") } }
     @Published var largeUI: Bool { didSet { d.set(largeUI, forKey: "largeUI") } }
+    /// 시작할 때 지난번 종료 직전의 탭·분할·연결을 다시 연다
+    @Published var restoreLastWorkspace: Bool { didSet { d.set(restoreLastWorkspace, forKey: "restoreLastWorkspace") } }
     @Published var announceStatus: Bool { didSet { d.set(announceStatus, forKey: "announceStatus") } }
     @Published var showHiddenFiles: Bool { didSet { d.set(showHiddenFiles, forKey: "showHiddenFiles") } }
 
@@ -31,7 +33,7 @@ final class AppSettings: ObservableObject {
             "fontName": "SF Mono", "fontSize": 13.0, "themeID": "dark", "scrollback": 10000,
             "copyOnSelect": true, "rightClickPaste": true, "confirmClose": true, "requireTouchID": false,
             "keepAlive": 30, "downloadFolder": NSHomeDirectory() + "/Downloads", "autoShowFiles": true,
-            "largeUI": false, "announceStatus": true, "showHiddenFiles": false,
+            "largeUI": false, "restoreLastWorkspace": false, "announceStatus": true, "showHiddenFiles": false,
         ])
         fontName = d.string(forKey: "fontName")!
         fontSize = d.double(forKey: "fontSize")
@@ -45,6 +47,7 @@ final class AppSettings: ObservableObject {
         downloadFolder = d.string(forKey: "downloadFolder")!
         autoShowFiles = d.bool(forKey: "autoShowFiles")
         largeUI = d.bool(forKey: "largeUI")
+        restoreLastWorkspace = d.bool(forKey: "restoreLastWorkspace")
         announceStatus = d.bool(forKey: "announceStatus")
         showHiddenFiles = d.bool(forKey: "showHiddenFiles")
     }

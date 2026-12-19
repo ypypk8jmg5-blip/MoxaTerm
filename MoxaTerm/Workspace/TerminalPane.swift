@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import SwiftTerm
 import SwiftUI
 
@@ -86,6 +87,8 @@ final class TerminalPane: NSObject, ObservableObject, Identifiable {
     @Published var group: Int?
     /// 터미널이 OSC 7 로 알려 준 현재 폴더
     @Published private(set) var remoteCwd: String?
+    /// 작업 공간을 복원할 때 이 폴더에서 시작한다 (세션의 시작 폴더보다 우선)
+    var restoreDirectory: String?
     @Published private(set) var cols = 80
     @Published private(set) var rows = 24
 
@@ -152,6 +155,28 @@ final class TerminalPane: NSObject, ObservableObject, Identifiable {
         }
     }
 
+    private var localStartDirectory: String {
+        var isDir: ObjCBool = false
+        if let d = restoreDirectory, FileManager.default.fileExists(atPath: d, isDirectory: &isDir), isDir.boolValue {
+            return d
+        }
+        return NSHomeDirectory()
+    }
+
+    /// 지금 작업 폴더. 로컬 셸은 셸 프로세스에서 직접 읽고, SSH 는 폴더 따라가기(OSC 7)로 알려진 값을 쓴다.
+    var currentDirectory: String? {
+        if isLocal {
+            guard let pid = local?.shellPid, pid > 0 else { return nil }
+            var info = proc_vnodepathinfo()
+            let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+            guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
+            return withUnsafePointer(to: &info.pvi_cdir.vip_path) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
+            }
+        }
+        return remoteCwd
+    }
+
     private func startLocal() {
         let adapter = LocalProcessAdapter(self)
         localAdapter = adapter
@@ -165,7 +190,7 @@ final class TerminalPane: NSObject, ObservableObject, Identifiable {
         if env["LANG"] == nil { env["LANG"] = "ko_KR.UTF-8" }
         proc.startProcess(executable: shell, args: [], environment: env.map { "\($0.key)=\($0.value)" },
                           execName: "-" + (shell as NSString).lastPathComponent,
-                          currentDirectory: NSHomeDirectory())
+                          currentDirectory: localStartDirectory)
         setStatus(.connected)
     }
 
@@ -180,12 +205,17 @@ final class TerminalPane: NSObject, ObservableObject, Identifiable {
         conn.onData = { [weak self] data in self?.handleIncoming(data) }
         conn.onState = { [weak self] state in self?.handleSSHState(state) }
         ssh = conn
+        // 접속 직후 순서: 시작 폴더 → 폴더 따라가기 연동 → 접속 후 스크립트 → (작업 공간 복원이면) 저장 당시 폴더
         pendingStartupCommands = []
         if !profile.startDirectory.isEmpty {
             pendingStartupCommands.append(" cd \(Self.shellQuote(profile.startDirectory))")
         }
         if profile.followTerminalFolder {
             pendingStartupCommands.append(Self.folderTrackingSnippet)
+        }
+        pendingStartupCommands += ScriptStore.shared.commands(for: profile)
+        if let dir = restoreDirectory, !dir.isEmpty, dir != profile.startDirectory {
+            pendingStartupCommands.append(" cd \(Self.shellQuote(dir))")
         }
         DispatchQueue.global(qos: .userInitiated).async {
             PromptCenter.loadStoredSecrets(for: profile, requireTouchID: requireTouchID)
@@ -270,6 +300,13 @@ final class TerminalPane: NSObject, ObservableObject, Identifiable {
     }
 
     /// 사용자가 입력한 값을 이 패널의 서버로 보낸다 (브로드캐스트와 무관)
+    /// 저장된 스크립트를 지금 이 패널에서 실행한다 (접속되어 있을 때)
+    func runScript(_ script: StartupScript) {
+        guard status.isAlive else { return }
+        for c in StartupScript.commands(from: script.body) { sendRaw(Data((c + "\r").utf8)) }
+        announce("\(displayName)에서 \(script.name) 실행")
+    }
+
     func sendRaw(_ data: Data) {
         if let ssh {
             ssh.send(data)
@@ -339,6 +376,16 @@ final class TerminalPane: NSObject, ObservableObject, Identifiable {
         let groupItem = NSMenuItem(title: "브로드캐스트 그룹", action: nil, keyEquivalent: "")
         groupItem.submenu = groupMenu
         menu.addItem(groupItem)
+        let scripts = ScriptStore.shared.scripts
+        if status.isAlive, !scripts.isEmpty {
+            let scriptMenu = NSMenu()
+            for sc in scripts {
+                scriptMenu.addItem(ClosureMenuItem(title: sc.name) { [weak self] in self?.runScript(sc) })
+            }
+            let scriptItem = NSMenuItem(title: "스크립트 실행", action: nil, keyEquivalent: "")
+            scriptItem.submenu = scriptMenu
+            menu.addItem(scriptItem)
+        }
         if !status.isAlive {
             item("다시 연결") { [weak self] in self?.reconnect() }
         }

@@ -19,7 +19,11 @@ final class TransferItem: ObservableObject, Identifiable {
     let remotePath: String
     let client: SFTPClient
     let serverName: String
+    let method: TransferMethod
+    let streams: Int
     var onComplete: (() -> Void)?
+    /// 전송 중 알릴 것 (예: 서버에 scp 가 없어 SFTP 로 바꿈, 병렬 연결 수가 줄어듦)
+    @Published var notice: String?
 
     @Published var state: State = .queued
     @Published var totalBytes: Int64 = 0
@@ -29,12 +33,15 @@ final class TransferItem: ObservableObject, Identifiable {
 
     fileprivate let cancelFlag = AtomicFlag()
 
-    init(direction: Direction, localURL: URL, remotePath: String, client: SFTPClient, serverName: String) {
+    init(direction: Direction, localURL: URL, remotePath: String, client: SFTPClient, serverName: String,
+         method: TransferMethod = .scp, streams: Int = 4) {
         self.direction = direction
         self.localURL = localURL
         self.remotePath = remotePath
         self.client = client
         self.serverName = serverName
+        self.method = method
+        self.streams = streams
         self.name = direction == .upload ? localURL.lastPathComponent : (remotePath as NSString).lastPathComponent
     }
 
@@ -83,7 +90,7 @@ final class TransferManager: ObservableObject {
 
     func retry(_ item: TransferItem) {
         let copy = TransferItem(direction: item.direction, localURL: item.localURL, remotePath: item.remotePath,
-                                client: item.client, serverName: item.serverName)
+                                client: item.client, serverName: item.serverName, method: item.method, streams: item.streams)
         copy.onComplete = item.onComplete
         items.removeAll { $0.id == item.id }
         enqueue(copy)
@@ -104,6 +111,7 @@ final class TransferManager: ObservableObject {
         let direction = item.direction
         let local = item.localURL
         let remote = item.remotePath
+        let engine = Engine(method: item.method, client: item.client, streams: item.streams, flag: flag)
 
         // 진행률은 0.1초마다만 화면에 반영한다
         let progress = ProgressBox()
@@ -113,6 +121,7 @@ final class TransferManager: ObservableObject {
                 item.doneBytes = done
                 if total > 0 { item.totalBytes = total }
                 item.currentFile = file
+                if let n = engine.notice, item.notice != n { item.notice = n }
                 item.objectWillChange.send()
             }
         }
@@ -123,18 +132,23 @@ final class TransferManager: ObservableObject {
                     switch direction {
                     case .upload:
                         progress.setTotal(Self.localSize(local))
-                        try Self.upload(c, local: local, remote: remote, progress: progress, flag: flag)
+                        try Self.upload(c, engine: engine, local: local, remote: remote, progress: progress, flag: flag)
                     case .download:
                         progress.setTotal(Int64(try c.remoteSize(remote).bytes))
-                        try Self.download(c, remote: remote, local: local, progress: progress, flag: flag)
+                        try Self.download(c, engine: engine, remote: remote, local: local, progress: progress, flag: flag)
                     }
                 }
+                engine.finish()
+                item.notice = engine.notice
                 item.state = .done
                 announce("\(item.name) \(direction == .upload ? "올리기" : "내려받기") 완료")
                 item.onComplete?()
             } catch SSHError.cancelled {
+                engine.finish()
                 item.state = .cancelled
             } catch {
+                engine.finish()
+                item.notice = engine.notice
                 item.state = .failed(error.localizedDescription)
                 announce("\(item.name) 전송 실패")
             }
@@ -168,7 +182,7 @@ final class TransferManager: ObservableObject {
         return total
     }
 
-    nonisolated private static func upload(_ c: SFTPClient, local: URL, remote: String, progress: ProgressBox, flag: AtomicFlag) throws {
+    nonisolated private static func upload(_ c: SFTPClient, engine: Engine, local: URL, remote: String, progress: ProgressBox, flag: AtomicFlag) throws {
         var isDir: ObjCBool = false
         FileManager.default.fileExists(atPath: local.path, isDirectory: &isDir)
         if isDir.boolValue {
@@ -176,27 +190,27 @@ final class TransferManager: ObservableObject {
             let children = try FileManager.default.contentsOfDirectory(at: local, includingPropertiesForKeys: nil)
             for child in children {
                 if flag.isSet { throw SSHError.cancelled }
-                try upload(c, local: child, remote: remote + "/" + child.lastPathComponent, progress: progress, flag: flag)
+                try upload(c, engine: engine, local: child, remote: remote + "/" + child.lastPathComponent, progress: progress, flag: flag)
             }
         } else {
             progress.setFile(local.lastPathComponent)
             let perms = (try? FileManager.default.attributesOfItem(atPath: local.path)[.posixPermissions] as? Int) ?? 0o644
-            try c.upload(local, to: remote, mode: perms, progress: { progress.add($0) }, cancelled: { flag.isSet })
+            try engine.upload(local, to: remote, mode: perms, progress: progress)
         }
     }
 
-    nonisolated private static func download(_ c: SFTPClient, remote: String, local: URL, progress: ProgressBox, flag: AtomicFlag) throws {
+    nonisolated private static func download(_ c: SFTPClient, engine: Engine, remote: String, local: URL, progress: ProgressBox, flag: AtomicFlag) throws {
         let attrs = try c.stat(remote)
         if SFTPClient.isDir(attrs) {
             try FileManager.default.createDirectory(at: local, withIntermediateDirectories: true)
             for f in try c.list(remote) {
                 if flag.isSet { throw SSHError.cancelled }
                 if f.isSymlink && f.isDirectory { continue }  // 링크 폴더는 무한 반복 방지를 위해 건너뜀
-                try download(c, remote: f.path, local: local.appendingPathComponent(f.name), progress: progress, flag: flag)
+                try download(c, engine: engine, remote: f.path, local: local.appendingPathComponent(f.name), progress: progress, flag: flag)
             }
         } else {
             progress.setFile((remote as NSString).lastPathComponent)
-            try c.download(remote, to: local, progress: { progress.add($0) }, cancelled: { flag.isSet })
+            try engine.download(remote, to: local, progress: progress)
         }
     }
 }
@@ -211,4 +225,76 @@ final class ProgressBox: @unchecked Sendable {
     func setTotal(_ t: Int64) { lock.withLock { total = t } }
     func setFile(_ f: String) { lock.withLock { file = f } }
     func snapshot() -> (Int64, Int64, String) { lock.withLock { (done, total, file) } }
+}
+
+/// 파일 하나의 내용을 정해진 방식으로 옮긴다. 폴더 목록·만들기는 SFTP 로 하고, 파일 내용만 여기를 거친다.
+/// 전송 스레드(SFTP 큐) 안에서만 쓴다.
+final class Engine: @unchecked Sendable {
+    let method: TransferMethod
+    let client: SFTPClient
+    let flag: AtomicFlag
+    private let parallel: ParallelTransfer?
+    private let lock = NSLock()
+    private var _notice: String?
+    var notice: String? { lock.withLock { _notice } }
+
+    init(method: TransferMethod, client: SFTPClient, streams: Int, flag: AtomicFlag) {
+        self.method = method
+        self.client = client
+        self.flag = flag
+        parallel = method == .parallel ? ParallelTransfer(primary: client, streams: streams) : nil
+    }
+
+    private func note(_ s: String) { lock.withLock { _notice = s } }
+
+    /// 보조 연결을 닫는다 (병렬 전송)
+    func finish() { parallel?.close() }
+
+    func upload(_ local: URL, to remote: String, mode: Int, progress: ProgressBox) throws {
+        let cancelled = { [flag] in flag.isSet }
+        switch method {
+        case .sftp:
+            try client.upload(local, to: remote, mode: mode, progress: { progress.add($0) }, cancelled: cancelled)
+        case .scp:
+            if client.scpAvailable(),
+               case .sent = try client.scpUpload(local, to: remote, mode: mode, progress: { progress.add($0) }, cancelled: cancelled) {
+                return
+            }
+            scpFellBack()
+            try client.upload(local, to: remote, mode: mode, progress: { progress.add($0) }, cancelled: cancelled)
+        case .parallel:
+            try parallel!.upload(local, to: remote, mode: mode, progress: { progress.add($0) }, cancelled: cancelled)
+            parallelNote()
+        }
+    }
+
+    func download(_ remote: String, to local: URL, progress: ProgressBox) throws {
+        let cancelled = { [flag] in flag.isSet }
+        switch method {
+        case .sftp:
+            try client.download(remote, to: local, progress: { progress.add($0) }, cancelled: cancelled)
+        case .scp:
+            if client.scpAvailable(),
+               case .sent = try client.scpDownload(remote, to: local, progress: { progress.add($0) }, cancelled: cancelled) {
+                return
+            }
+            scpFellBack()
+            try client.download(remote, to: local, progress: { progress.add($0) }, cancelled: cancelled)
+        case .parallel:
+            try parallel!.download(remote, to: local, progress: { progress.add($0) }, cancelled: cancelled)
+            parallelNote()
+        }
+    }
+
+    /// scp 를 시작하지 못하면(서버에 scp 가 없거나 막힘) 아무것도 쓰기 전이므로 SFTP 로 다시 보낸다
+    private func scpFellBack() {
+        note("서버에서 scp 를 쓸 수 없어 SFTP 로 보냈습니다")
+    }
+
+    private func parallelNote() {
+        guard let p = parallel else { return }
+        if p.activeStreams > 1, p.activeStreams < p.streams {
+            note("서버가 연결 수를 제한해 \(p.activeStreams)개 연결로 보냈습니다 (요청 \(p.streams)개)")
+        }
+    }
 }

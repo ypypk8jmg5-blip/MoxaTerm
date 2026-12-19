@@ -39,17 +39,17 @@ final class Workspace: ObservableObject {
     /// ⌘L — 도구 막대가 좁아 입력칸이 숨겨져도 늘 쓸 수 있는 빠른 접속 창
     @Published var showQuickConnect = false
     @Published var showShortcuts = false
-    @Published var showSaveLayout = false
+    @Published var showSaveWorkspace = false
 
     let store: SessionStore
-    let layouts: LayoutStore
+    let workspaces: WorkspaceStore
     let tunnels: TunnelManager
     let transfers = TransferManager()
     private var cancellables: Set<AnyCancellable> = []
 
-    init(store: SessionStore, layouts: LayoutStore) {
+    init(store: SessionStore, workspaces: WorkspaceStore) {
         self.store = store
-        self.layouts = layouts
+        self.workspaces = workspaces
         self.tunnels = TunnelManager()
         // 글꼴 · 테마 변경을 모든 패널에 반영
         AppSettings.shared.objectWillChange
@@ -129,31 +129,97 @@ final class Workspace: ObservableObject {
         announce("\(panes.count)개 패널을 격자로 열었습니다")
     }
 
-    func openLayout(_ layout: SavedLayout) {
-        guard ensureCapacity(layout.root.paneCount) else { return }
-        var created: [TerminalPane] = []
+    // MARK: - 작업 공간 프로필 (화면 배치 + 연결 저장 / 복원)
+
+    /// 지금 화면을 작업 공간 프로필로 만든다
+    func snapshot(name: String, currentTabOnly: Bool = false) -> WorkspaceProfile? {
+        let list: [TerminalTab] = currentTabOnly ? (selectedTab.map { [$0] } ?? []) : tabs
+        guard !list.isEmpty else { return nil }
+        let selected = currentTabOnly ? 0 : (tabs.firstIndex { $0.id == selectedTab?.id } ?? 0)
+        return WorkspaceProfile(name: name, tabs: list.map { $0.snapshot() }, selectedTab: selected)
+    }
+
+    func saveWorkspace(name: String, currentTabOnly: Bool) {
+        guard let w = snapshot(name: name, currentTabOnly: currentTabOnly) else { return }
+        workspaces.add(w)
+        announce("작업 공간 \(name) 저장됨, \(w.summary)")
+    }
+
+    /// 종료할 때 부른다. 다음 실행에서 ‘마지막 작업 공간 다시 열기’에 쓴다.
+    func rememberLastWorkspace() {
+        workspaces.setLast(snapshot(name: "마지막 작업 공간"))
+    }
+
+    /// 저장한 배치대로 탭과 패널을 만들고 각 패널을 다시 연결한다
+    func restore(_ w: WorkspaceProfile) {
+        let needed = w.paneCount
+        guard needed > 0 else { return }
+        var replace = false
+        if paneCount > 0 {
+            let fits = paneCount + needed <= AppSettings.maxPanes
+            let alert = NSAlert()
+            alert.messageText = "‘\(w.name)’ 작업 공간을 열까요? (\(w.summary))"
+            alert.informativeText = fits
+                ? "지금 열린 접속창 \(paneCount)개 옆에 추가로 열거나, 지금 창을 모두 닫고 열 수 있습니다."
+                : "지금 열린 접속창 \(paneCount)개와 합치면 최대 \(AppSettings.maxPanes)개를 넘습니다. 지금 창을 모두 닫고 열어야 합니다."
+            if fits { alert.addButton(withTitle: "추가로 열기") }
+            alert.addButton(withTitle: "지금 창을 닫고 열기")
+            alert.addButton(withTitle: "취소")
+            let r = alert.runModal()
+            switch (fits, r) {
+            case (true, .alertFirstButtonReturn): replace = false
+            case (true, .alertSecondButtonReturn), (false, .alertFirstButtonReturn): replace = true
+            default: return
+            }
+        }
+        if replace { closeAllNow() }
+        guard paneCount + needed <= AppSettings.maxPanes else { _ = ensureCapacity(needed); return }
+
         func build(_ n: LayoutNode) -> SplitNode {
             switch n {
-            case .pane(let pid, let group):
-                let profile = pid.flatMap { store.profile($0) }
-                let p = makePane(profile)
-                p.group = group
-                created.append(p)
-                return SplitNode(pane: p)
+            case .pane(let pid, let group, let connection, let directory):
+                // 저장된 세션이 있으면 그것을(편집 내용·키체인 비밀번호 반영), 없으면 저장 당시 접속 정보로 연다
+                var profile: SessionProfile?
+                if let pid, let p = store.profile(pid) {
+                    profile = p
+                } else if var c = connection {
+                    c.isTemporary = true
+                    profile = c
+                }
+                let pane = makePane(profile)
+                pane.group = group
+                pane.restoreDirectory = directory
+                return SplitNode(pane: pane)
             case .split(let axis, let ratio, let a, let b):
                 return SplitNode(axis: axis, first: build(a), second: build(b), ratio: CGFloat(ratio))
             }
         }
-        let tab = TerminalTab(root: build(layout.root))
-        tab.customTitle = layout.name
-        addTab(tab)
-        if let f = created.first { focus(f) }
+
+        var created: [TerminalTab] = []
+        for snap in w.tabs {
+            let tab = TerminalTab(root: build(snap.root))
+            tab.customTitle = snap.title
+            tab.broadcast = BroadcastMode(rawValue: snap.broadcast) ?? .off
+            let list = tab.panes
+            if list.indices.contains(snap.focusedPane) { tab.focusedPaneID = list[snap.focusedPane].id }
+            if let z = snap.zoomedPane, list.indices.contains(z) { tab.zoomedPaneID = list[z].id }
+            addTab(tab)
+            created.append(tab)
+        }
+        let selected = created.indices.contains(w.selectedTab) ? created[w.selectedTab] : created.first
+        if let selected { selectTab(selected) }
+        objectWillChange.send()
+        announce("작업 공간 \(w.name) 을 열었습니다. \(w.summary)")
     }
 
-    func saveCurrentLayout(name: String) {
-        guard let tab = selectedTab else { return }
-        layouts.add(SavedLayout(name: name, root: tab.root.layoutNode()))
-        announce("레이아웃 \(name) 저장됨")
+    /// 확인 없이 모든 탭을 닫는다 (작업 공간을 바꿔 열 때 — 사용자가 이미 고른 경우)
+    private func closeAllNow() {
+        for tab in tabs {
+            tab.panes.forEach { $0.disconnect(); $0.terminalView.removeFromSuperview() }
+        }
+        tabs.removeAll()
+        selectedTabID = nil
+        objectWillChange.send()
     }
 
     private func addTab(_ tab: TerminalTab) {

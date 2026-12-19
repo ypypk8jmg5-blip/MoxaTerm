@@ -5,6 +5,7 @@ struct SettingsView: View {
         TabView {
             GeneralSettings().tabItem { Label("일반", systemImage: "gearshape") }
             TerminalSettings().tabItem { Label("터미널", systemImage: "terminal") }
+            ScriptSettings().tabItem { Label("스크립트", systemImage: "text.badge.checkmark") }
             SecuritySettings().tabItem { Label("보안", systemImage: "lock.shield") }
             AccessibilitySettings().tabItem { Label("손쉬운 사용", systemImage: "accessibility") }
         }
@@ -20,6 +21,8 @@ private struct GeneralSettings: View {
             Toggle("마우스로 선택하면 바로 복사", isOn: $s.copyOnSelect)
             Toggle("우클릭으로 붙여넣기 (⌃+클릭은 메뉴)", isOn: $s.rightClickPaste)
             Toggle("연결된 패널을 닫을 때 확인", isOn: $s.confirmClose)
+            Toggle("시작할 때 마지막 작업 공간(탭·분할·연결) 다시 열기", isOn: $s.restoreLastWorkspace)
+                .help("종료 직전의 화면 배치와 연결을 다음 실행 때 그대로 엽니다. 비밀번호는 키체인에 저장된 세션만 자동으로 들어갑니다.")
             Toggle("SSH 에 접속하면 사이드바를 파일(SFTP) 보기로 바꾸기", isOn: $s.autoShowFiles)
             Toggle("숨김 파일 보기 (SFTP)", isOn: $s.showHiddenFiles)
             HStack {
@@ -144,5 +147,85 @@ private struct AccessibilitySettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// 설정 › 스크립트: 접속 후 실행할 스크립트 보관함
+private struct ScriptSettings: View {
+    @ObservedObject var store = ScriptStore.shared
+    @State private var selection: UUID?
+    @State private var draft = StartupScript(name: "", body: "")
+    @State private var confirmDelete = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                List(selection: $selection) {
+                    ForEach(store.scripts) { sc in
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(sc.name.isEmpty ? "이름 없음" : sc.name)
+                            Text("명령 \(sc.lineCount)줄").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .tag(sc.id)
+                        .accessibilityLabel("\(sc.name), 명령 \(sc.lineCount)줄")
+                    }
+                    .onMove { store.move(from: $0, to: $1) }
+                }
+                .accessibilityLabel("스크립트 목록")
+                HStack(spacing: 4) {
+                    Button {
+                        let sc = StartupScript(name: "새 스크립트", body: "# 한 줄에 명령 하나\n")
+                        store.upsert(sc)
+                        selection = sc.id
+                    } label: { Image(systemName: "plus").frame(width: 20, height: 20) }
+                        .accessibilityLabel("스크립트 추가")
+                    Button { confirmDelete = true } label: { Image(systemName: "minus").frame(width: 20, height: 20) }
+                        .disabled(selection == nil)
+                        .accessibilityLabel("선택한 스크립트 삭제")
+                    Spacer()
+                }
+                .buttonStyle(.borderless)
+                .padding(6)
+            }
+            .frame(width: 180)
+            Divider()
+            if selection != nil {
+                Form {
+                    TextField("이름", text: $draft.name)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("명령")
+                        CodeEditor(text: $draft.body, accessibilityLabel: "명령")
+                            .frame(minHeight: 180)
+                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.secondary.opacity(0.3)))
+                        Text("한 줄에 명령 하나씩 터미널에 입력합니다. 빈 줄과 # 으로 시작하는 줄은 보내지 않습니다. 세션 편집 › ‘접속 후 실행’에서 연결마다 켭니다.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .formStyle(.grouped)
+                .onChange(of: draft) { _, new in
+                    if store.script(new.id) != new { store.upsert(new) }
+                }
+            } else {
+                Text("왼쪽에서 스크립트를 고르거나 + 로 새로 만드세요.")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .onChange(of: selection) { _, id in
+            if let id, let sc = store.script(id) { draft = sc }
+        }
+        .onAppear {
+            if selection == nil { selection = store.scripts.first?.id }
+            if let id = selection, let sc = store.script(id) { draft = sc }
+        }
+        .confirmationDialog("‘\(draft.name)’ 스크립트를 지울까요?", isPresented: $confirmDelete) {
+            Button("삭제", role: .destructive) {
+                if let id = selection { store.delete(id) }
+                selection = store.scripts.first?.id
+            }
+        } message: {
+            Text("이 스크립트를 켜 둔 세션에서는 더 이상 실행되지 않습니다.")
+        }
     }
 }

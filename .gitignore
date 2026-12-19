@@ -12,3 +12,6 @@ Vendor/CLibSSH2.xcframework/
 # 기타
 .DS_Store
 .claude/settings.local.json
+
+# 테스트 서버 계정 (scripts/test-servers.sh 가 만든다)
+testenv/.secrets/

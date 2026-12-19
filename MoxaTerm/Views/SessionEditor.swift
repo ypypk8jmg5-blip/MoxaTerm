@@ -84,6 +84,27 @@ struct SessionEditor: View {
                 }
 
                 Section {
+                    Picker("전송 방식", selection: $profile.transferMethod) {
+                        ForEach(TransferMethod.allCases) { Text($0.label).tag($0) }
+                    }
+                    if profile.transferMethod == .parallel {
+                        Stepper(value: $profile.parallelStreams, in: 2...16) {
+                            Text("동시 연결 수: \(profile.parallelStreams)개")
+                        }
+                        .accessibilityValue("\(profile.parallelStreams)개")
+                        .help("10Gbps 회선은 보통 4–8개면 채워집니다. 서버의 sshd 설정(MaxStartups, MaxSessions)이 낮으면 줄이세요.")
+                    }
+                } header: {
+                    Text("파일 전송")
+                } footer: {
+                    Text(profile.transferMethod.detail + " 파일 목록 보기·폴더 만들기·이름 바꾸기는 어느 방식이든 SFTP 로 합니다.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                StartupScriptSection(profile: $profile)
+
+                Section {
                     ForEach($profile.tunnels) { $t in
                         HStack {
                             TextField("이름", text: $t.name, prompt: Text("예: DB"))
@@ -208,5 +229,72 @@ struct PortField: View {
             }))
         .accessibilityValue(port == 0 ? "비어 있음" : String(port))
         .help("1–65535 사이의 숫자")
+    }
+}
+
+/// 세션 편집 창의 ‘접속 후 실행’: 보관함 스크립트 고르기 + 이 연결 전용 명령
+struct StartupScriptSection: View {
+    @Binding var profile: SessionProfile
+    @ObservedObject var scripts = ScriptStore.shared
+    @State private var savingName = ""
+    @State private var askName = false
+
+    var body: some View {
+        Section {
+            if scripts.scripts.isEmpty {
+                Text("저장된 스크립트가 없습니다. 아래에 직접 쓰거나, 설정 › 스크립트에서 만드세요.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(scripts.scripts) { sc in
+                Toggle(isOn: Binding(
+                    get: { profile.startupScriptIDs.contains(sc.id) },
+                    set: { on in
+                        if on { profile.startupScriptIDs.append(sc.id) } else { profile.startupScriptIDs.removeAll { $0 == sc.id } }
+                    })) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(sc.name)
+                        Text(StartupScript.commands(from: sc.body).joined(separator: " ; "))
+                            .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                .accessibilityHint("켜면 이 서버에 접속할 때마다 실행합니다")
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("이 연결에서만 실행할 명령").font(.callout)
+                CodeEditor(text: $profile.startupScript, accessibilityLabel: "이 연결에서만 실행할 명령")
+                    .frame(minHeight: 70, maxHeight: 140)
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.secondary.opacity(0.3)))
+                    .accessibilityHint("한 줄에 명령 하나. 샵으로 시작하는 줄은 설명으로 보고 보내지 않습니다")
+                HStack {
+                    Text("한 줄에 명령 하나 · # 으로 시작하는 줄은 보내지 않음")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("보관함에 저장…") { savingName = profile.displayName; askName = true }
+                        .disabled(StartupScript.commands(from: profile.startupScript).isEmpty)
+                        .help("이 명령을 이름 붙여 저장해 다른 연결에서도 고를 수 있게 합니다")
+                }
+            }
+        } header: {
+            Text("접속 후 실행 (스크립트)")
+        } footer: {
+            Text("로그인 직후 켠 스크립트를 위에서부터 차례로, 그다음 이 연결 전용 명령을 터미널에 입력합니다. 다시 연결하거나 같은 서버로 분할할 때도 실행합니다. 패널의 오른쪽 클릭 메뉴 ‘스크립트 실행’으로 언제든 다시 돌릴 수 있습니다.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .alert("스크립트 보관함에 저장", isPresented: $askName) {
+            TextField("이름", text: $savingName)
+            Button("저장") {
+                let name = savingName.trimmingCharacters(in: .whitespaces)
+                guard !name.isEmpty else { return }
+                let sc = StartupScript(name: name, body: profile.startupScript)
+                scripts.upsert(sc)
+                // 보관함 것을 쓰도록 바꾸고 전용 칸은 비운다 (두 번 실행되지 않게)
+                profile.startupScriptIDs.append(sc.id)
+                profile.startupScript = ""
+            }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("저장하면 이 연결은 보관함의 스크립트를 쓰도록 바뀝니다.")
+        }
     }
 }

@@ -148,17 +148,20 @@ final class SessionStore: ObservableObject {
     }
 }
 
-// MARK: - 저장된 레이아웃 (Terminator 의 layouts)
+// MARK: - 분할 트리 저장 형식 (작업 공간 프로필이 쓴다)
 
-struct SavedLayout: Codable, Identifiable, Hashable {
+/// 예전 ‘탭 레이아웃’ 저장 형식. layouts.json 을 작업 공간으로 옮길 때만 읽는다.
+struct LegacySavedLayout: Codable {
     var id = UUID()
     var name: String
     var root: LayoutNode
 }
 
 indirect enum LayoutNode: Codable, Hashable {
-    /// profileID == nil 이면 로컬 셸
-    case pane(profileID: UUID?, group: Int?)
+    /// profileID: 저장된 세션 (없으면 connection 또는 로컬 셸)
+    /// connection: 저장 당시의 접속 정보 사본 — 빠른 접속이나 지워진 세션도 다시 열 수 있게 한다 (비밀번호 없음)
+    /// directory: 저장 당시 작업 폴더 (알 수 있을 때만)
+    case pane(profileID: UUID?, group: Int?, connection: SessionProfile? = nil, directory: String? = nil)
     case split(axis: SplitAxis, ratio: Double, first: LayoutNode, second: LayoutNode)
 
     var paneCount: Int {
@@ -174,31 +177,4 @@ enum SplitAxis: String, Codable {
     case horizontal
     /// 위아래로
     case vertical
-}
-
-@MainActor
-final class LayoutStore: ObservableObject {
-    @Published private(set) var layouts: [SavedLayout] = []
-    private let url = AppPaths.support.appendingPathComponent("layouts.json")
-
-    init() {
-        if let data = try? Data(contentsOf: url), let l = try? JSONDecoder().decode([SavedLayout].self, from: data) {
-            layouts = l
-        }
-    }
-
-    func add(_ l: SavedLayout) {
-        layouts.removeAll { $0.name == l.name }
-        layouts.append(l)
-        save()
-    }
-
-    func delete(_ id: UUID) {
-        layouts.removeAll { $0.id == id }
-        save()
-    }
-
-    private func save() {
-        if let data = try? JSONEncoder().encode(layouts) { try? data.write(to: url, options: .atomic) }
-    }
 }

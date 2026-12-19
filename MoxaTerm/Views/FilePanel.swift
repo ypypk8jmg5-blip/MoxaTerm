@@ -390,6 +390,13 @@ struct TransferRow: View {
                     .accessibilityLabel(item.direction == .upload ? "올리기" : "내려받기")
                 Text(item.name).font(.caption).lineLimit(1)
                 Spacer()
+                Text(methodBadge)
+                    .font(.caption2.monospaced())
+                    .padding(.horizontal, 4)
+                    .background(RoundedRectangle(cornerRadius: 3).stroke(Color.secondary.opacity(0.5)))
+                    .foregroundStyle(.secondary)
+                    .help("전송 방식: \(item.method.label)")
+                    .accessibilityLabel("전송 방식 \(item.method.label)")
                 switch item.state {
                 case .queued, .running:
                     Button { item.cancel(); transfers.objectWillChange.send() } label: { Image(systemName: "xmark.circle") }
@@ -414,9 +421,16 @@ struct TransferRow: View {
                     .accessibilityValue("\(Int(item.fraction * 100))퍼센트")
             }
             Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+            if let n = item.notice {
+                Label(n, systemImage: "info.circle").font(.caption2).foregroundStyle(.orange).lineLimit(2)
+            }
         }
         .padding(6)
         .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .windowBackgroundColor)))
+    }
+
+    private var methodBadge: String {
+        item.method == .parallel ? "병렬×\(item.streams)" : item.method.shortLabel
     }
 
     private var detail: String {

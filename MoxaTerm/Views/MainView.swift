@@ -36,13 +36,14 @@ struct MainView: View {
             SessionEditor(profile: p)
         }
         .sheet(isPresented: $workspace.showShortcuts) { ShortcutsHelpView() }
-        .sheet(isPresented: $workspace.showSaveLayout) { SaveLayoutSheet() }
+        .sheet(isPresented: $workspace.showSaveWorkspace) { SaveWorkspaceSheet() }
         .sheet(isPresented: $workspace.showQuickConnect) { QuickConnectSheet() }
         .controlSize(settings.largeUI ? .large : .regular)
         .environment(\.uiScale, settings.largeUI ? 1.35 : 1)
         .onChange(of: workspace.showSidebar) { _, show in columnVisibility = show ? .all : .detailOnly }
         .onChange(of: columnVisibility) { _, v in workspace.showSidebar = v != .detailOnly }
         .navigationTitle(workspace.focusedPane?.displayName ?? "MoxaTerm")
+        .task { RestoreOnLaunch.runOnce(workspace) }
     }
 }
 
@@ -50,7 +51,7 @@ struct MainView: View {
 
 struct MainToolbar: ToolbarContent {
     @EnvironmentObject var workspace: Workspace
-    @EnvironmentObject var layouts: LayoutStore
+    @EnvironmentObject var workspaces: WorkspaceStore
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .principal) {
@@ -68,18 +69,12 @@ struct MainToolbar: ToolbarContent {
                 Button("패널 최대화 / 복원  ⌘⇧↩") { workspace.toggleZoom() }
                 Button("크기 균등하게  ⌘⌥E") { workspace.selectedTab?.equalize() }
                 Divider()
-                Button("현재 탭 레이아웃 저장…") { workspace.showSaveLayout = true }
-                if !layouts.layouts.isEmpty {
-                    Menu("저장된 레이아웃 열기") {
-                        ForEach(layouts.layouts) { l in
-                            Button("\(l.name) (패널 \(l.root.paneCount)개)") { workspace.openLayout(l) }
-                        }
-                    }
-                }
+                Button("작업 공간 저장…  ⌘⌥S") { workspace.showSaveWorkspace = true }
+                WorkspaceOpenMenu(store: workspaces, workspace: workspace)
             } label: {
                 Label("분할", systemImage: "rectangle.split.2x2")
             }
-            .help("화면 분할과 레이아웃")
+            .help("화면 분할과 작업 공간 저장·열기")
             BroadcastMenu()
         }
     }
@@ -281,34 +276,77 @@ struct PaneStatusLabel: View {
 
 // MARK: - 레이아웃 저장
 
-struct SaveLayoutSheet: View {
+struct SaveWorkspaceSheet: View {
     @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var workspaces: WorkspaceStore
     @Environment(\.dismiss) var dismiss
     @State private var name = ""
+    @State private var currentTabOnly = false
+
+    private var targetTabs: [TerminalTab] {
+        currentTabOnly ? (workspace.selectedTab.map { [$0] } ?? []) : workspace.tabs
+    }
+    private var paneTotal: Int { targetTabs.reduce(0) { $0 + $1.panes.count } }
+    /// 빠른 접속으로 연 SSH 패널 — 다시 열 때 비밀번호를 물을 수 있다
+    private var quickPanes: Int { targetTabs.flatMap(\.panes).filter { $0.profile?.isTemporary == true }.count }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("레이아웃 저장").font(.title3.bold())
-            Text("현재 탭의 분할 모양과 각 패널의 세션·그룹을 저장합니다. 나중에 툴바의 ‘분할’ 메뉴나 시작 화면에서 한 번에 다시 열 수 있습니다.")
+            Text("작업 공간 저장").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            Text("탭, 분할 모양과 크기, 각 패널의 서버 연결, 브로드캐스트 그룹, 작업 폴더를 저장합니다. 나중에 파일 › 작업 공간 열기나 시작 화면에서 그대로 다시 엽니다.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            TextField("이름 (예: 웹 서버 4대)", text: $name)
+            TextField("이름 (예: 운영 서버 10대)", text: $name)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(save)
+                .accessibilityLabel("작업 공간 이름")
+            if workspaces.profile(named: name.trimmingCharacters(in: .whitespaces)) != nil {
+                Label("같은 이름의 작업 공간을 덮어씁니다", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+            }
+            Picker("저장 범위", selection: $currentTabOnly) {
+                Text("모든 탭 (\(workspace.tabs.count)개)").tag(false)
+                Text("지금 탭만").tag(true)
+            }
+            .pickerStyle(.radioGroup)
+            Text("패널 \(paneTotal)개를 저장합니다. 비밀번호는 저장하지 않습니다 — 세션 목록에 저장된 서버는 키체인의 비밀번호로 자동 로그인합니다.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if quickPanes > 0 {
+                Label("빠른 접속으로 연 패널 \(quickPanes)개는 다시 열 때 비밀번호를 물을 수 있습니다. 자동 로그인하려면 패널 메뉴에서 ‘세션 목록에 저장’을 먼저 하세요.",
+                      systemImage: "key")
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Spacer()
                 Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("저장", action: save).keyboardShortcut(.defaultAction).disabled(name.isEmpty)
+                Button("저장", action: save).keyboardShortcut(.defaultAction)
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || paneTotal == 0)
             }
         }
         .padding(20)
-        .frame(width: 420)
-        .onAppear { name = workspace.selectedTab?.title ?? "" }
+        .frame(width: 460)
+        .onAppear { name = workspace.tabs.count == 1 ? (workspace.selectedTab?.title ?? "") : "" }
     }
 
     private func save() {
-        guard !name.isEmpty else { return }
-        workspace.saveCurrentLayout(name: name)
+        let n = name.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty, paneTotal > 0 else { return }
+        workspace.saveWorkspace(name: n, currentTabOnly: currentTabOnly)
         dismiss()
+    }
+}
+
+/// ‘시작할 때 마지막 작업 공간 다시 열기’ — 창이 처음 나타날 때 한 번만
+@MainActor
+enum RestoreOnLaunch {
+    private static var done = false
+    static func runOnce(_ workspace: Workspace) {
+        guard !done else { return }
+        done = true
+        guard AppSettings.shared.restoreLastWorkspace, workspace.paneCount == 0,
+              let last = workspace.workspaces.last, last.paneCount > 0 else { return }
+        workspace.restore(last)
     }
 }

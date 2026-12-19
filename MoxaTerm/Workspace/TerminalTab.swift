@@ -66,7 +66,13 @@ final class SplitNode: ObservableObject, Identifiable {
     }
 
     func layoutNode() -> LayoutNode {
-        if let pane { return .pane(profileID: pane.profile?.isTemporary == true ? nil : pane.profile?.id, group: pane.group) }
+        if let pane {
+            let profile = pane.profile
+            return .pane(profileID: profile?.isTemporary == true ? nil : profile?.id,
+                         group: pane.group,
+                         connection: profile,          // 비밀번호는 SessionProfile 에 없다
+                         directory: pane.currentDirectory)
+        }
         return .split(axis: axis, ratio: Double(ratio), first: first!.layoutNode(), second: second!.layoutNode())
     }
 }
@@ -101,6 +107,15 @@ final class TerminalTab: ObservableObject, Identifiable {
     }
 
     var panes: [TerminalPane] { root.leaves() }
+
+    func snapshot() -> TabSnapshot {
+        let list = panes
+        return TabSnapshot(title: customTitle,
+                           root: root.layoutNode(),
+                           broadcast: broadcast.rawValue,
+                           focusedPane: list.firstIndex { $0.id == focusedPaneID } ?? 0,
+                           zoomedPane: list.firstIndex { $0.id == zoomedPaneID })
+    }
     var focusedPane: TerminalPane? { panes.first { $0.id == focusedPaneID } ?? panes.first }
     var zoomedPane: TerminalPane? { panes.first { $0.id == zoomedPaneID } }
 

@@ -11,6 +11,45 @@ struct Tunnel: Codable, Identifiable, Hashable {
     var summary: String { "localhost:\(localPort) → \(remoteHost):\(remotePort)" }
 }
 
+/// 파일 전송 방식. 파일 목록 보기·폴더 만들기 같은 작업은 언제나 SFTP 로 하고, 파일 내용을 옮기는 방법만 고른다.
+enum TransferMethod: String, Codable, CaseIterable, Identifiable {
+    /// 서버의 scp 프로그램과 직접 주고받는다. 가장 널리 쓰이는 방식 (서버에 scp 가 없으면 SFTP 로 자동 전환)
+    case scp
+    /// SFTP 프로토콜
+    case sftp
+    /// 큰 파일을 여러 조각으로 나눠 SSH 연결 여러 개로 동시에 보낸다 (10Gbps 급 회선용)
+    case parallel
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .scp: return "SCP (기본)"
+        case .sftp: return "SFTP"
+        case .parallel: return "고속 병렬 전송 (10G망)"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .scp: return "SCP"
+        case .sftp: return "SFTP"
+        case .parallel: return "병렬"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .scp:
+            return "서버의 scp 로 파일을 보냅니다. 대부분의 서버에서 바로 됩니다. 서버에 scp 가 없으면 이번 전송은 SFTP 로 자동 전환합니다."
+        case .sftp:
+            return "SFTP 프로토콜로 보냅니다. scp 가 막힌 서버(SFTP 전용 계정 등)에 씁니다."
+        case .parallel:
+            return "32MB 이상인 파일을 조각으로 나눠 SSH 연결 여러 개로 동시에 보냅니다. 서버의 sshd 는 연결 하나당 CPU 코어 하나만 쓰기 때문에, 연결을 늘리면 10Gbps 회선을 채울 수 있습니다. 암호화는 하드웨어 가속되는 AES-GCM 을 먼저 씁니다."
+        }
+    }
+}
+
 /// 저장된 SSH 세션 하나
 struct SessionProfile: Codable, Identifiable, Hashable {
     var id = UUID()
@@ -29,6 +68,14 @@ struct SessionProfile: Codable, Identifiable, Hashable {
     var logOutput: Bool = false
     var tunnels: [Tunnel] = []
     var note: String = ""
+    /// 파일 내용을 옮기는 방법 (기본 scp)
+    var transferMethod: TransferMethod = .scp
+    /// 고속 병렬 전송에서 동시에 쓸 SSH 연결 수
+    var parallelStreams: Int = 4
+    /// 접속 직후 차례로 실행할 저장된 스크립트 (설정 › 스크립트)
+    var startupScriptIDs: [UUID] = []
+    /// 이 연결에서만 쓰는 접속 후 명령 (저장된 스크립트 다음에 실행)
+    var startupScript: String = ""
     var lastConnected: Date? = nil
     /// 빠른 접속으로 만든 임시 세션 (목록에 저장하지 않음)
     var isTemporary: Bool = false
@@ -64,6 +111,10 @@ struct SessionProfile: Codable, Identifiable, Hashable {
         logOutput = try c.decodeIfPresent(Bool.self, forKey: .logOutput) ?? d.logOutput
         tunnels = try c.decodeIfPresent([Tunnel].self, forKey: .tunnels) ?? d.tunnels
         note = try c.decodeIfPresent(String.self, forKey: .note) ?? d.note
+        transferMethod = (try? c.decodeIfPresent(TransferMethod.self, forKey: .transferMethod)) ?? d.transferMethod
+        parallelStreams = min(16, max(2, try c.decodeIfPresent(Int.self, forKey: .parallelStreams) ?? d.parallelStreams))
+        startupScriptIDs = try c.decodeIfPresent([UUID].self, forKey: .startupScriptIDs) ?? d.startupScriptIDs
+        startupScript = try c.decodeIfPresent(String.self, forKey: .startupScript) ?? d.startupScript
         // 날짜 하나가 깨졌다고 세션 전체를 버리지 않는다
         lastConnected = (try? c.decodeIfPresent(Date.self, forKey: .lastConnected)) ?? nil
         isTemporary = false
@@ -72,6 +123,7 @@ struct SessionProfile: Codable, Identifiable, Hashable {
     private enum CodingKeys: String, CodingKey {
         case id, name, folder, host, port, username, auth, keyPath, startDirectory, followTerminalFolder
         case colorTag, logOutput, tunnels, note, lastConnected
+        case transferMethod, parallelStreams, startupScriptIDs, startupScript
     }
 
     func encode(to encoder: Encoder) throws {
@@ -90,6 +142,10 @@ struct SessionProfile: Codable, Identifiable, Hashable {
         try c.encode(logOutput, forKey: .logOutput)
         try c.encode(tunnels, forKey: .tunnels)
         try c.encode(note, forKey: .note)
+        try c.encode(transferMethod, forKey: .transferMethod)
+        try c.encode(parallelStreams, forKey: .parallelStreams)
+        try c.encode(startupScriptIDs, forKey: .startupScriptIDs)
+        try c.encode(startupScript, forKey: .startupScript)
         try c.encodeIfPresent(lastConnected, forKey: .lastConnected)
     }
 

@@ -17,12 +17,19 @@ MobaXterm 스타일의 macOS용 SSH / SFTP 클라이언트. Linux Terminator 의
 - 서버 키 확인: 처음 접속 시 지문 확인, 키가 바뀌면 경고 (`~/.ssh/known_hosts` 도 읽음)
 - 가져오기: `~/.ssh/config`, MobaXterm `.mxtsessions`
 - 끊기면 Enter 또는 ⌘R 로 다시 연결, keep-alive
+- 접속 후 실행(스크립트): 설정 › 스크립트 보관함에 저장해 두고 세션마다 켜기 + 세션 전용 명령. 로그인 직후 차례로 입력하며, 패널 › 스크립트 실행 / 우클릭 메뉴로 언제든 다시 실행
 
 **터미널**
 - 선택하면 복사, 우클릭 붙여넣기 (MobaXterm 방식, ⌃+클릭은 메뉴)
 - 글꼴·크기(⌘+/⌘-), 테마 4종(고대비 포함), 찾기(⌘F)
 
-**SFTP (사이드바 ‘파일’)**
+**파일 전송 (사이드바 ‘파일’)**
+- 세션마다 전송 방식 선택 (세션 편집 › 파일 전송). 파일 목록·폴더 만들기·이름 바꾸기는 언제나 SFTP
+  - **SCP (기본)**: 서버의 scp 로 주고받음. 서버에 scp 가 없으면 그 연결은 SFTP 로 자동 전환하고 전송 목록에 알림
+  - **SFTP**: SFTP 전용 계정 등 scp 가 막힌 서버용
+  - **고속 병렬 전송 (10G망)**: 32MB 이상 파일을 조각내어 SSH 연결 2~16개(기본 4)로 동시에 보냄. sshd 는 연결당 CPU 코어 하나만 쓰므로 연결을 늘려 10Gbps 를 채움
+- 전송용 연결은 하드웨어 가속되는 AES-GCM 암호를 먼저 협상 (Apple Silicon 에서 ChaCha20 보다 약 2배 빠름)
+
 - 선택한 SSH 패널의 서버 파일 목록. 이름·크기·수정일·권한 정렬
 - 여러 개 선택해서 내려받기 / 올리기, Finder 와 드래그 앤 드롭(양방향), 폴더 통째 전송
 - 전송 대기열: 진행률·속도·취소·다시 시도, 서버별 동시 전송
@@ -36,7 +43,8 @@ MobaXterm 스타일의 macOS용 SSH / SFTP 클라이언트. Linux Terminator 의
 - 패널 최대화(⌘⇧↩), 방향키로 패널 이동(⌘⌥←→↑↓), 제목 막대 끌어서 위치 바꾸기
 - 브로드캐스트: 끔 / 같은 그룹 / 탭 전체 (⌘⌥O/G/A), 그룹 1~6 (⌃⌘1~6, 색 + 번호로 표시)
 - 여러 세션 선택 또는 폴더 → 한 탭에 격자로 열기
-- 레이아웃 저장(⌘⌥S)·불러오기
+- 작업 공간 저장(⌘⌥S)·열기: 탭, 분할 모양과 비율, 각 패널의 연결, 브로드캐스트 그룹, 포커스·최대화, 작업 폴더를 그대로 복원 (비밀번호는 저장하지 않고 키체인 사용)
+- 설정 › 일반 › “시작할 때 마지막 작업 공간 다시 열기”
 
 **포트 포워딩 (사이드바 ‘터널’)**
 - 세션마다 `localhost:로컬포트 → 원격호스트:포트` 규칙, 스위치로 켜고 끄기
@@ -79,10 +87,37 @@ TEAM_ID=ABCDE12345 scripts/release.sh         # Developer ID 서명 + 공증 + �
 
 ## 자동 점검
 
-실제 SSH 서버에 대고 셸·SFTP·포트 포워딩을 확인합니다 (키 인증).
+실제 SSH 서버에 대고 셸·SFTP·포트 포워딩을 확인합니다.
 
 ```bash
+# 키 인증
 build/Build/Products/Debug/MoxaTerm.app/Contents/MacOS/MoxaTerm --selftest <host> <port> <user> <개인키경로>
+# 비밀번호 인증 (비밀번호는 환경 변수로) + 전송 방식별 무결성·속도 점검
+MOXATERM_TEST_PASSWORD=… MOXATERM_TEST_METHODS=scp,sftp,parallel MOXATERM_TEST_MB=256 \
+MOXATERM_TEST_STREAMS=4 MOXATERM_TEST_FORWARD_PORT=22 \
+  build/Build/Products/Debug/MoxaTerm.app/Contents/MacOS/MoxaTerm --selftest <host> <port> <user> -
+```
+
+측정 예 (M1 Pro, 1GB 무작위 파일, 같은 Mac 의 sshd — 네트워크 제약 없음):
+
+| 방식 | 올리기 | 내려받기 |
+|---|---|---|
+| SFTP | 347 MB/s | 384 MB/s |
+| SCP | 423 MB/s | 434 MB/s |
+| 병렬 2연결 | 671 MB/s | 713 MB/s |
+| 병렬 4연결 | 1,112 MB/s | 1,251 MB/s |
+
+Docker Desktop 컨테이너로는 포트 포워딩 경로가 약 180 MB/s 에서 막혀(OpenSSH scp 4개 동시도 181 MB/s) 방식 차이가 드러나지 않습니다.
+
+### 테스트 서버 10대 (Docker)
+
+`scripts/test-servers.sh up` 은 127.0.0.1:2201~2210 에 SSH 서버 10대를 띄웁니다. 계정은 user01~user10이고 비밀번호는 무작위로 만들어
+`testenv/.secrets/credentials.tsv` (git 제외)에 적습니다. `status` / `down` / `purge` 로 관리합니다.
+test-10 은 scp 를 뺀 서버라 SCP → SFTP 자동 전환을 시험할 수 있습니다.
+
+```bash
+# 10대를 앱의 세션 목록(test/docker 폴더)에 등록하고 비밀번호는 키체인에 넣기 (앱을 끈 상태에서)
+build/Build/Products/Debug/MoxaTerm.app/Contents/MacOS/MoxaTerm --seed-sessions testenv/.secrets/credentials.tsv test/docker
 ```
 
 ## 구조
@@ -98,7 +133,7 @@ MoxaTerm/
 scripts/      의존성 빌드, 배포
 ```
 
-데이터 위치: `~/Library/Application Support/MoxaTerm/` (세션·레이아웃·서버 키), 로그 `~/Library/Logs/MoxaTerm/`.
+데이터 위치: `~/Library/Application Support/MoxaTerm/` (세션 `sessions.json`·작업 공간 `workspaces.json`·스크립트 `scripts.json`·서버 키 `known_hosts.json`), 로그 `~/Library/Logs/MoxaTerm/`.
 
 ## 아직 없는 것
 

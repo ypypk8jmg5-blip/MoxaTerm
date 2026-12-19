@@ -1,14 +1,54 @@
 import Foundation
+import Security
 
-/// 개발용 자동 점검: MoxaTerm --selftest <host> <port> <user> <keyPath>
+/// 개발용 자동 점검: MoxaTerm --selftest <host> <port> <user> <keyPath 또는 ->
 /// 셸 · SFTP · 포트 포워딩을 실제 서버에 대고 확인하고 결과를 표준 출력에 쓴 뒤 종료한다.
+///
+/// 환경 변수 (명령줄에 비밀번호가 드러나지 않도록)
+///   MOXATERM_TEST_PASSWORD      비밀번호 인증으로 시험 (keyPath 자리에 - )
+///   MOXATERM_TEST_MB            이 크기(MB)로 올리기·내려받기 속도 측정
+///   MOXATERM_TEST_FORWARD_PORT  포트 포워딩 대상 원격 포트 (기본: 접속 포트 — 컨테이너면 22)
+///
+/// 테스트 세션 등록: MoxaTerm --seed-sessions <credentials.tsv> <폴더>
+///   name host port user password (탭 구분, 첫 줄 제목) 을 저장된 세션으로 만들고 비밀번호는 키체인에 넣는다.
 enum SelfTest {
+    private static let env = ProcessInfo.processInfo.environment
+    private static let password = env["MOXATERM_TEST_PASSWORD"]
+
+    @MainActor
     static func runIfRequested() {
         let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--seed-sessions"), args.count >= i + 3 {
+            seedSessions(tsv: args[i + 1], folder: args[i + 2])
+        }
         guard let i = args.firstIndex(of: "--selftest"), args.count >= i + 5 else { return }
+        let usePassword = args[i + 4] == "-"
         let config = SSHConnectConfig(profileID: UUID(), displayName: "selftest", host: args[i + 1],
-                                      port: Int(args[i + 2]) ?? 22, username: args[i + 3], auth: .publicKey, keyPath: args[i + 4])
+                                      port: Int(args[i + 2]) ?? 22, username: args[i + 3],
+                                      auth: usePassword ? .password : .publicKey, keyPath: usePassword ? "" : args[i + 4])
         Thread.detachNewThread { run(config) }
+    }
+
+    @MainActor
+    private static func seedSessions(tsv: String, folder: String) {
+        guard let text = try? String(contentsOfFile: tsv, encoding: .utf8) else {
+            log("FAIL seed  \(tsv) 를 읽을 수 없음"); exit(1)
+        }
+        let store = SessionStore()
+        var count = 0
+        for line in text.split(separator: "\n").dropFirst() {
+            let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            guard f.count >= 5, let port = Int(f[2]) else { continue }
+            // 같은 이름이 있으면 그 세션을 고친다 (다시 실행해도 중복되지 않게)
+            var p = store.profiles.first { $0.name == f[0] } ?? SessionProfile()
+            p.name = f[0]; p.host = f[1]; p.port = port; p.username = f[3]
+            p.auth = .password; p.folder = folder; p.followTerminalFolder = true
+            store.upsert(p)
+            Keychain.set(f[4], for: p.id, kind: .password)
+            count += 1
+        }
+        log("SEEDED \(count) sessions in \(folder)")
+        exit(0)
     }
 
     private static func log(_ s: String) {
@@ -21,6 +61,7 @@ enum SelfTest {
             return true
         },
         askSecret: { title, _, _, _ in
+            if let password { return (password, false) }
             log("  secret asked: \(title) → cancel")
             return nil
         },
@@ -113,13 +154,78 @@ enum SelfTest {
             guard gone else { throw SSHError.sftp("삭제 안 됨") }
             return "3MB round-trip, perms \(perms)"
         }
+        if let mb = Int(env["MOXATERM_TEST_MB"] ?? ""), mb > 0 {
+            check("throughput \(mb)MB") {
+                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("moxa-speed-\(UUID().uuidString)")
+                try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: tmp) }
+                let src = tmp.appendingPathComponent("speed.bin")
+                // 압축으로 빨라 보이지 않도록 무작위 데이터
+                var data = Data(count: mb * 1024 * 1024)
+                data.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) }
+                try data.write(to: src)
+                let back = tmp.appendingPathComponent("back.bin")
+                let remote = "/tmp/moxaterm-speed-\(UUID().uuidString.prefix(8)).bin"
+                let t0 = Date()
+                try onQueue { c in try c.upload(src, to: remote, progress: { _ in }, cancelled: { false }) }
+                let up = Date().timeIntervalSince(t0)
+                let t1 = Date()
+                try onQueue { c in try c.download(remote, to: back, progress: { _ in }, cancelled: { false }) }
+                let down = Date().timeIntervalSince(t1)
+                try onQueue { c in try c.remove(remote) }
+                guard try Data(contentsOf: back) == data else { throw SSHError.sftp("내용 불일치") }
+                return String(format: "up %.1f MB/s (%.2fs), down %.1f MB/s (%.2fs)",
+                              Double(mb) / up, up, Double(mb) / down, down)
+            }
+        }
+        // 전송 방식별 점검: MOXATERM_TEST_METHODS=scp,sftp,parallel (크기는 MOXATERM_TEST_MB, 기본 64)
+        if let methods = env["MOXATERM_TEST_METHODS"] {
+            let mb = Int(env["MOXATERM_TEST_MB"] ?? "") ?? 64
+            let streams = Int(env["MOXATERM_TEST_STREAMS"] ?? "") ?? 8
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("moxa-method-\(UUID().uuidString)")
+            try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: tmp) }
+            // 조각 경계가 MB 단위로 딱 떨어지지 않도록 일부러 크기를 어긋나게 한다
+            var data = Data(count: mb * 1024 * 1024 + 12_345)
+            data.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) }
+            let src = tmp.appendingPathComponent("원본 파일.bin")
+            try? data.write(to: src)
+            let cipher = (try? onQueue { $0.ssh?.cipher ?? "" }) ?? ""
+            log("  cipher \(cipher)")
+            for name in methods.split(separator: ",") {
+                guard let method = TransferMethod(rawValue: String(name)) else { continue }
+                check("transfer \(method.rawValue) \(mb)MB") {
+                    let flag = AtomicFlag()
+                    let engine = Engine(method: method, client: client, streams: streams, flag: flag)
+                    let remote = "/tmp/moxa 전송 시험 \(UUID().uuidString.prefix(6)).bin"
+                    let back = tmp.appendingPathComponent("back-\(method.rawValue).bin")
+                    let progress = ProgressBox()
+                    let t0 = Date()
+                    try onQueue { _ in try engine.upload(src, to: remote, mode: 0o640, progress: progress) }
+                    let up = Date().timeIntervalSince(t0)
+                    let t1 = Date()
+                    try onQueue { _ in try engine.download(remote, to: back, progress: progress) }
+                    let down = Date().timeIntervalSince(t1)
+                    let perms = try onQueue { c in try c.list("/tmp").first { $0.path == remote }?.permissionString ?? "?" }
+                    try onQueue { c in try c.remove(remote) }
+                    engine.finish()
+                    let (moved, _, _) = progress.snapshot()
+                    guard try Data(contentsOf: back) == data else { throw SSHError.sftp("내용 불일치") }
+                    guard moved == Int64(data.count) * 2 else { throw SSHError.sftp("진행률 합계 불일치 \(moved)") }
+                    let size = Double(data.count) / 1_048_576
+                    var detail = String(format: "up %.0f MB/s, down %.0f MB/s, perms %@", size / up, size / down, perms)
+                    if let n = engine.notice { detail += " — \(n)" }
+                    return detail
+                }
+            }
+        }
         client.disconnect()
 
         // 3) 포트 포워딩: 원격의 sshd 포트로 터널을 열고 배너를 읽는다
         check("port forward") {
             let localPort = 39000 + Int.random(in: 0..<1000)
             let f = PortForwarder(config: config, interaction: interaction, localPort: localPort,
-                                  remoteHost: "127.0.0.1", remotePort: config.port)
+                                  remoteHost: "127.0.0.1", remotePort: Int(env["MOXATERM_TEST_FORWARD_PORT"] ?? "") ?? config.port)
             let sem = DispatchSemaphore(value: 0)
             let box = ProgressBox()
             f.onState = { s in
