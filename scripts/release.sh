@@ -53,6 +53,9 @@ xcodebuild -project MoxaTerm.xcodeproj -scheme MoxaTerm -configuration Release \
   -derivedDataPath "$OUT/dd" -destination 'generic/platform=macOS' \
   -skipPackagePluginValidation ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+  DEPLOYMENT_POSTPROCESSING=YES STRIP_INSTALLED_PRODUCT=YES STRIP_STYLE=non-global \
+  DEBUG_INFORMATION_FORMAT=dwarf-with-dsym \
+  OTHER_SWIFT_FLAGS='$(inherited) -file-prefix-map $(SRCROOT)=. -debug-prefix-map $(SRCROOT)=.' \
   "${SIGN_ARGS[@]}" build > "$OUT/build.log" 2>&1 || { grep -E "error:" "$OUT/build.log" | head -20; echo "빌드 실패: $OUT/build.log"; exit 1; }
 
 APP="$OUT/dd/Build/Products/Release/MoxaTerm.app"
@@ -66,6 +69,11 @@ DMG="$DIST/MoxaTerm-$VERSION.dmg"
 echo "==> 점검"
 echo "    버전 $VERSION (빌드 $BUILD_NUMBER), 아키텍처: $(lipo -archs "$APP/Contents/MacOS/MoxaTerm")"
 codesign --verify --deep --strict "$APP"
+# 빌드한 Mac 의 홈 폴더 경로(사용자 이름)가 배포본에 들어가지 않았는지
+if LC_ALL=C grep -rqaF "$HOME/" "$APP"; then
+  echo "배포본에 이 Mac 의 폴더 경로가 들어 있습니다:"; LC_ALL=C grep -rlaF "$HOME/" "$APP" | sed 's/^/    /'; exit 1
+fi
+echo "    빌드한 Mac 의 경로 없음"
 
 if [[ $MODE == notarize ]]; then
   echo "==> 공증 (몇 분 걸릴 수 있음)"
