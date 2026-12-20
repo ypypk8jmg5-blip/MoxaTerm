@@ -11,6 +11,10 @@ struct AppCommands: Commands {
     private var workspace: Workspace { focused ?? WorkspaceRegistry.shared.current ?? fallback }
 
     var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("MoxaTerm에 관하여") { AboutInfo.showPanel() }
+        }
+
         CommandGroup(replacing: .newItem) {
             Button("새 창") { openWindow(id: "main") }
                 .keyboardShortcut("n", modifiers: .command)
@@ -132,6 +136,9 @@ struct AppCommands: Commands {
             Button("단축키 모음") { workspace.showShortcuts = true }
                 .keyboardShortcut("/", modifiers: .command)
             Button("로그 폴더 열기") { NSWorkspace.shared.open(AppPaths.logs) }
+            Divider()
+            Button("GitHub 저장소 열기") { NSWorkspace.shared.open(AboutInfo.repository) }
+            Button("문제 알리기 / 제안하기…") { NSWorkspace.shared.open(AboutInfo.issues) }
         }
     }
 

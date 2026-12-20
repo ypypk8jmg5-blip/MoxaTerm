@@ -50,3 +50,9 @@ MoxaTerm 설치 안내 (팀 내부 배포판)
 ---------
 응용 프로그램 폴더의 MoxaTerm 을 휴지통으로 옮기고,
 데이터까지 지우려면 위 4번의 폴더 두 개를 지웁니다.
+
+
+문의 · 새 버전 · 소스 코드
+------------------------
+  https://github.com/ypypk8jmg5-blip/MoxaTerm
+  만든 사람: ypypk8jmg5-blip (MIT 라이선스)

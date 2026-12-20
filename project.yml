@@ -48,7 +48,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.developer-tools
-        NSHumanReadableCopyright: ""
+        NSHumanReadableCopyright: "© 2026 ypypk8jmg5-blip · MIT 라이선스"
         # 파일 창에서 다른 패널로 끌어 놓을 때 쓰는 앱 안 전용 자료 형식
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: com.moxaterm.remote-file

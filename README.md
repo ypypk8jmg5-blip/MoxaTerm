@@ -7,6 +7,9 @@ MobaXterm 스타일의 macOS용 SSH / SFTP 클라이언트. Linux Terminator 의
 - SSH/SFTP: libssh2 1.11.1 + OpenSSL 3.5 LTS (정적 링크, `Vendor/CLibSSH2.xcframework`)
 - 최소 macOS 14, 샌드박스 없음 (DMG 배포: 아래 ‘배포’)
 
+만든 사람: [ypypk8jmg5-blip](https://github.com/ypypk8jmg5-blip) · 저장소: <https://github.com/ypypk8jmg5-blip/MoxaTerm> · [MIT 라이선스](LICENSE)
+사용설명서와 카탈로그는 [`docs/`](docs) 에 있습니다. 버그나 제안은 [Issues](https://github.com/ypypk8jmg5-blip/MoxaTerm/issues) 에 남겨 주세요.
+
 ## 기능
 
 **접속**
@@ -173,3 +176,16 @@ scripts/      의존성 빌드, 배포
 
 - Jump host(ProxyJump), 원격(-R)·동적(-D) 포워딩, X11 포워딩, 시리얼 연결
 - 자동 업데이트(Sparkle)
+
+## 만든 사람 · 라이선스
+
+- 만든 사람: [ypypk8jmg5-blip](https://github.com/ypypk8jmg5-blip). 앱의 **MoxaTerm › MoxaTerm에 관하여** 와 **도움말 › GitHub 저장소 열기** 에도 표시됩니다.
+- 라이선스: [MIT](LICENSE). 자유롭게 쓰고 고치고 배포할 수 있으며, 저작권 표시와 라이선스 문구는 남겨 주세요.
+
+함께 배포되는 오픈 소스 (각각의 라이선스를 따릅니다):
+
+| 이름 | 쓰는 곳 | 라이선스 |
+|---|---|---|
+| [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) | 터미널 화면 | MIT |
+| [libssh2](https://libssh2.org) | SSH · SFTP · SCP | BSD-3-Clause |
+| [OpenSSL](https://openssl.org) | 암호화 (libssh2 가 사용) | Apache-2.0 |

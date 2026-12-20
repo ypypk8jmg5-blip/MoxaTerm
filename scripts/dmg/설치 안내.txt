@@ -14,3 +14,9 @@ MoxaTerm 설치 안내
   로그:                    ~/Library/Logs/MoxaTerm/
 
 MobaXterm 을 쓰던 분은 시작 화면 › ‘MobaXterm 가져오기’ 로 세션을 옮길 수 있습니다.
+
+
+문의 · 새 버전 · 소스 코드
+------------------------
+  https://github.com/ypypk8jmg5-blip/MoxaTerm
+  만든 사람: ypypk8jmg5-blip (MIT 라이선스)
