@@ -143,25 +143,28 @@ final class RelayEngine: @unchecked Sendable {
             }
             if !done.isEmpty {
                 progress.setFile("내용 비교 중 (sha256)")
-                // 원본은 한 번만, 받은 서버들은 동시에 계산한다
                 let flag = self.flag
-                async let srcHashes = Self.hashes(srcPath, on: source, flag: flag)
-                let destHashes = await withTaskGroup(of: (Int, Result<[String: String], Error>).self) { group in
+                // 원본(-1)과 받은 서버들을 한 그룹에서 동시에 계산한다
+                let source = self.source
+                let hashed = await withTaskGroup(of: (Int, Result<[String: String], Error>).self) { group in
+                    // 주의: 자식 작업 안에서 do { return (i, .success(try await …)) } catch { … } 로 쓰면
+                    // Swift 6.4 최적화 빌드에서 i 가 틀리게 나온다. 결과를 따로 만든 뒤 묶는다.
+                    group.addTask { (-1, await Self.hashResult(srcPath, on: source, flag: flag)) }
                     for (i, path) in done {
                         let c = dests[i].client
-                        group.addTask {
-                            do { return (i, .success(try await Self.hashes(path, on: c, flag: flag))) } catch { return (i, .failure(error)) }
-                        }
+                        group.addTask { (i, await Self.hashResult(path, on: c, flag: flag)) }
                     }
                     var out: [Int: Result<[String: String], Error>] = [:]
                     for await (i, r) in group { out[i] = r }
                     return out
                 }
-                let src = try await srcHashes
                 if flag.isSet { throw SSHError.cancelled }
+                guard let srcResult = hashed[-1] else { throw SSHError.sftp("원본의 sha256 을 계산하지 못했습니다") }
+                let src = try srcResult.get()
                 for (i, path) in done {
                     do {
-                        let dst = try destHashes[i]!.get()
+                        guard let r = hashed[i] else { throw SSHError.sftp("받은 쪽의 sha256 을 계산하지 못했습니다") }
+                        let dst = try r.get()
                         for (rel, h) in src where dst[rel] != h {
                             let shown = rel == "." ? (path as NSString).lastPathComponent : String(rel.dropFirst(2))
                             throw SSHError.sftp(dst[rel] == nil ? "받은 쪽에 없습니다 — \(shown)" : "내용이 다릅니다 (sha256) — \(shown)")
@@ -562,6 +565,10 @@ final class RelayEngine: @unchecked Sendable {
     // MARK: 내용 비교 (sha256)
 
     /// 경로 기준 상대 경로("./a/b", 파일 하나면 ".") → sha256
+    static func hashResult(_ path: String, on client: SFTPClient, flag: AtomicFlag) async -> Result<[String: String], Error> {
+        do { return .success(try await hashes(path, on: client, flag: flag)) } catch { return .failure(error) }
+    }
+
     static func hashes(_ path: String, on c: SFTPClient, flag: AtomicFlag) async throws -> [String: String] {
         try await c.run { c in
             let script = #"H=sha256sum; command -v sha256sum >/dev/null 2>&1 || H="shasum -a 256"; "#
