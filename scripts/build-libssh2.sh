@@ -37,6 +37,9 @@ fetch "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VER
 fetch "https://github.com/libssh2/libssh2/releases/download/libssh2-$LIBSSH2_VERSION/libssh2-$LIBSSH2_VERSION.tar.gz" \
       "$LIBSSH2_SHA256" "$WORK/src/libssh2.tar.gz"
 
+# 라이브러리에 박히는 설정 경로 (이 Mac 의 폴더 대신). 관리자만 쓸 수 있는 위치라 남이 설정 파일을 끼워 넣을 수 없다.
+NEUTRAL_PREFIX="/usr/local/moxaterm"
+
 for ARCH in "${ARCHS[@]}"; do
   PREFIX="$WORK/dist/$ARCH"
   echo "==> OpenSSL $OPENSSL_VERSION ($ARCH)"
@@ -44,17 +47,25 @@ for ARCH in "${ARCHS[@]}"; do
   tar -xzf "$WORK/src/openssl.tar.gz" -C "$WORK/openssl-$ARCH" --strip-components 1
   (
     cd "$WORK/openssl-$ARCH"
+    # 라이브러리 안에 박히는 경로(OPENSSLDIR 등)가 빌드한 사람의 폴더가 되지 않도록
+    # 중립적인 경로로 설정하고, 실제 설치는 DESTDIR 로 작업 폴더에 한다.
     ./Configure "darwin64-$ARCH-cc" no-shared no-tests no-docs no-apps no-module \
-      --prefix="$PREFIX" --libdir=lib "-mmacosx-version-min=$MACOS_MIN" >/dev/null
+      --prefix="$NEUTRAL_PREFIX" --openssldir="$NEUTRAL_PREFIX/ssl" --libdir=lib \
+      "-mmacosx-version-min=$MACOS_MIN" >/dev/null
     make -j"$JOBS" build_libs >/dev/null
-    make install_dev >/dev/null
+    rm -rf "$WORK/stage-$ARCH"
+    make install_dev DESTDIR="$WORK/stage-$ARCH" >/dev/null
   )
+  rm -rf "$PREFIX" && mkdir -p "$(dirname "$PREFIX")"
+  mv "$WORK/stage-$ARCH$NEUTRAL_PREFIX" "$PREFIX"
+  rm -rf "$WORK/stage-$ARCH"
 
   echo "==> libssh2 $LIBSSH2_VERSION ($ARCH)"
   rm -rf "$WORK/libssh2-$ARCH" && mkdir -p "$WORK/libssh2-$ARCH"
   tar -xzf "$WORK/src/libssh2.tar.gz" -C "$WORK/libssh2-$ARCH" --strip-components 1
   cmake -S "$WORK/libssh2-$ARCH" -B "$WORK/libssh2-$ARCH/build" \
     -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_FLAGS="-ffile-prefix-map=$WORK=/moxaterm-vendor" \
     -DCMAKE_INSTALL_PREFIX="$PREFIX" \
     -DCMAKE_OSX_ARCHITECTURES="$ARCH" \
     -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOS_MIN" \
