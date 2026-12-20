@@ -22,6 +22,9 @@ enum SelfTest {
         if let i = args.firstIndex(of: "--seed-sessions"), args.count >= i + 3 {
             seedSessions(tsv: args[i + 1], folder: args[i + 2])
         }
+        if args.contains("--selftest-keychain") { keychainTest() }
+        if args.contains("--keychain-check") { keychainCheck() }
+        if let i = args.firstIndex(of: "--keychain-bench"), args.count > i + 1 { keychainBench(args[i + 1]) }
         if let i = args.firstIndex(of: "--selftest-relay"), args.count >= i + 4 {
             let (tsv, a, b) = (args[i + 1], args[i + 2], args[i + 3])
             let extra = Array(args[(i + 4)...].prefix { !$0.hasPrefix("-") })
@@ -55,6 +58,93 @@ enum SelfTest {
             count += 1
         }
         log("SEEDED \(count) sessions in \(folder)")
+        exit(0)
+    }
+
+    // MARK: 키체인 보관함 점검
+    // MoxaTerm --selftest-keychain : 시험용 서비스 이름으로 보관함 쓰기·읽기·옮기기·지우기를 확인한다 (실제 비밀번호는 건드리지 않음)
+    // MoxaTerm --keychain-check    : 저장된 세션 비밀번호를 모두 열어 보고, 몇 개를 열었는지·암호 창이 몇 번 떴을지 센다.
+    //                                MOXATERM_KEYCHAIN_NO_UI=1 과 함께 쓰면 암호 창 대신 거부로 센다.
+
+    private static func keychainTest() {
+        setenv("MOXATERM_KEYCHAIN_SERVICE", "com.moxaterm.MoxaTerm.selftest", 1)
+        guard ProcessInfo.processInfo.environment["MOXATERM_KEYCHAIN_SERVICE"] == "com.moxaterm.MoxaTerm.selftest" else { exit(1) }
+        var fails = 0
+        func check(_ name: String, _ ok: Bool, _ detail: String = "") {
+            log("\(ok ? "PASS" : "FAIL") keychain \(name)\(detail.isEmpty ? "" : "  " + detail)")
+            if !ok { fails += 1 }
+        }
+        Keychain.testWipe()
+        let ids = (0..<10).map { _ in UUID() }
+        // 1) 예전 버전이 세션마다 만든 항목 → 처음 열 때 보관함으로 옮김
+        for (n, id) in ids.enumerated() { Keychain.testWriteLegacy("pw-\(n)", for: id, kind: .password) }
+        Keychain.testWriteLegacy("pp-0", for: ids[0], kind: .passphrase)
+        Keychain.testResetMemory()
+        check("legacy has (값을 열지 않음)", ids.allSatisfy { Keychain.has($0, kind: .password) } && Keychain.has(ids[0], kind: .passphrase))
+        let got = ids.map { Keychain.get($0, kind: .password) }
+        check("migrate", got == (0..<10).map { "pw-\($0)" } && Keychain.get(ids[0], kind: .passphrase) == "pp-0"
+              && Keychain.testLegacyCount == 0, "예전 항목 남은 수 \(Keychain.testLegacyCount)")
+        // 2) 새로 실행한 것처럼: 보관함에서 읽기
+        Keychain.testResetMemory()
+        check("reload", ids.enumerated().allSatisfy { Keychain.get($1, kind: .password) == "pw-\($0)" })
+        // 3) 쓰기·지우기
+        Keychain.set("new-0", for: ids[0], kind: .password)
+        Keychain.delete(ids[1])
+        Keychain.testResetMemory()
+        check("has after delete", !Keychain.has(ids[1], kind: .password) && Keychain.has(ids[0], kind: .password) && !Keychain.has(UUID(), kind: .password))
+        check("set/delete persisted", Keychain.get(ids[0], kind: .password) == "new-0" && Keychain.get(ids[1], kind: .password) == nil
+              && Keychain.get(ids[2], kind: .password) == "pw-2")
+        // 4) 여러 패널이 동시에 열어도 결과가 같다
+        Keychain.testResetMemory()
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var concurrent = 0
+        for (n, id) in ids.enumerated() where n >= 2 {
+            DispatchQueue.global().async(group: group) {
+                let ok = Keychain.get(id, kind: .password) == "pw-\(n)"
+                lock.lock(); if ok { concurrent += 1 }; lock.unlock()
+            }
+        }
+        group.wait()
+        check("concurrent reads", concurrent == 8)
+        check("one vault item", Keychain.testLegacyCount == 0)
+        Keychain.testWipe()
+        log(fails == 0 ? "ALL PASS" : "FAILURES: \(fails)")
+        exit(fails == 0 ? 0 : 1)
+    }
+
+    /// 빌드가 바뀌었을 때 암호 창이 몇 번 뜨는지 재는 도구 (시험용 서비스 이름만 씀)
+    /// write-legacy: 예전처럼 세션마다 항목 10개 / write-vault: 보관함 하나에 10개 / read: 10개를 모두 열어 봄 / wipe
+    private static func keychainBench(_ mode: String) {
+        setenv("MOXATERM_KEYCHAIN_SERVICE", "com.moxaterm.MoxaTerm.bench", 1)
+        let ids = (0..<10).map { UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", $0))! }
+        switch mode {
+        case "write-legacy":
+            Keychain.testWipe()
+            for (n, id) in ids.enumerated() { Keychain.testWriteLegacy("pw-\(n)", for: id, kind: .password) }
+        case "write-vault":
+            Keychain.testWipe()
+            for (n, id) in ids.enumerated() { Keychain.set("pw-\(n)", for: id, kind: .password) }
+        case "read":
+            let opened = ids.enumerated().filter { Keychain.get($1, kind: .password) == "pw-\($0)" }.count
+            log("BENCH opened \(opened)/10, prompts \(Keychain.deniedReads), legacy left \(Keychain.testLegacyCount)")
+        default:
+            Keychain.testWipe()
+        }
+        log("BENCH \(mode) done")
+        exit(0)
+    }
+
+    @MainActor private static func keychainCheck() {
+        let store = SessionStore()
+        var stored = 0, opened = 0
+        for p in store.profiles {
+            for kind in [Keychain.Kind.password, .passphrase] where Keychain.has(p.id, kind: kind) {
+                stored += 1
+                if Keychain.get(p.id, kind: kind) != nil { opened += 1 }
+            }
+        }
+        log("KEYCHAIN stored \(stored), opened \(opened), prompts \(Keychain.deniedReads)")
         exit(0)
     }
 

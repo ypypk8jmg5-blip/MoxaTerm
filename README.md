@@ -16,7 +16,7 @@ MobaXterm 스타일의 macOS용 SSH / SFTP 클라이언트. Linux Terminator 의
 - 빠른 접속: ⌘L 창이나 툴바 칸에 `user@host:port`, `ssh -p 2222 -i ~/.ssh/key user@host` 처럼 입력
 - 세션 저장: 폴더(`운영/DB` 처럼 중첩), 색 표시, 메모, 시작 폴더, 로그 저장
 - 인증: 자동(에이전트 → 키 → 비밀번호), 비밀번호, 키 파일(패스프레이즈), SSH 에이전트, keyboard-interactive(OTP)
-- 자동 로그인: 비밀번호·패스프레이즈는 macOS 키체인에만 저장, 선택적으로 Touch ID 확인
+- 자동 로그인: 비밀번호·패스프레이즈는 macOS 키체인에만 저장, 선택적으로 Touch ID 확인. 모든 세션의 비밀값을 키체인 항목 하나에 모아 두어, 새 버전에서도 키체인 확인은 한 번만 뜹니다
 - 서버 키 확인: 처음 접속 시 지문 확인, 키가 바뀌면 경고 (`~/.ssh/known_hosts` 도 읽음)
 - 가져오기: `~/.ssh/config`, MobaXterm `.mxtsessions`
 - 끊기면 Enter 또는 ⌘R 로 다시 연결, keep-alive
@@ -107,7 +107,7 @@ TEAM_ID=ABCDE12345 scripts/release.sh --notarize # 정식 배포 (Developer ID �
 |---|---|---|
 | 필요한 것 | 없음 | Apple Developer Program (연 99달러), Developer ID 인증서 |
 | 처음 열 때 | 시스템 설정 › 개인정보 보호 및 보안 › **그래도 열기** 한 번 (또는 `xattr -dr com.apple.quarantine /Applications/MoxaTerm.app`) | 경고 없이 열림 |
-| 새 버전 설치 후 | 저장된 비밀번호마다 키체인 접근 확인 한 번 (‘항상 허용’) | 묻지 않음 |
+| 새 버전 설치 후 | 키체인 접근 확인 한 번 (‘항상 허용’) | 묻지 않음 |
 
 공증 전 한 번: `xcrun notarytool store-credentials moxaterm-notary --apple-id <애플ID> --team-id <TEAMID>`
 
@@ -144,6 +144,20 @@ MOXATERM_TEST_MB=256 MOXATERM_TEST_DIRECT=user02@172.17.0.3 \
 
 측정 예 (Docker 테스트 서버, 256MB): 중계 약 100~110 MB/s, 4대 동시 7.3초(받은 합계 141 MB/s, 한 대씩 4번이면 약 9.5초), 서버끼리 직접 97 MB/s.
 Docker Desktop 은 모든 서버가 같은 가상 머신의 네트워크(합계 약 200 MB/s)를 나눠 쓰므로 병렬 중계의 이득은 여기서 드러나지 않습니다 (실제 10G 망에서 연결당 CPU 한계를 넘기 위한 기능).
+
+키체인 점검. 시험용 서비스 이름만 쓰므로 실제 비밀번호는 건드리지 않습니다.
+
+```bash
+# 보관함 쓰기·읽기, 예전 세션별 항목 옮기기, 지우기, 동시 읽기
+MOXATERM_KEYCHAIN_NO_UI=1 build/Build/Products/Debug/MoxaTerm.app/Contents/MacOS/MoxaTerm --selftest-keychain
+# 빌드가 바뀌면 암호 창이 몇 번 뜨는지: A 로 쓰고 다른 빌드 B 로 읽는다. 셸에서 바로 실행하면 확인을 건너뛰므로 open 으로 띄운다
+open -W -n --stdout /dev/stdout --env MOXATERM_KEYCHAIN_NO_UI=1 A.app --args --keychain-bench write-vault   # 또는 write-legacy
+open -W -n --stdout /dev/stdout --env MOXATERM_KEYCHAIN_NO_UI=1 B.app --args --keychain-bench read          # 끝나면 … wipe
+```
+
+측정 (세션 10개, 다른 빌드에서 읽기): 예전 방식(세션마다 항목) 암호 창 9번 → 보관함 1번. 같은 빌드는 0번.
+Apple 팀 ID 없이 서명하면(직접 만든 인증서 포함) macOS 가 항목을 빌드 지문(cdhash)에 묶기 때문에, 새 버전에서 한 번은 묻습니다.
+아예 묻지 않게 하려면 Developer ID 로 서명해야 합니다 (`--notarize`).
 
 ### 테스트 서버 10대 (Docker)
 
