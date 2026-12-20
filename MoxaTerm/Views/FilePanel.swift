@@ -43,6 +43,7 @@ struct FilePanel: View {
     @State private var chmodTargets: [RemoteFile] = []
     @State private var chmodText = ""
     @State private var deleteTargets: [RemoteFile] = []
+    @State private var sendRequest: SendRequest?
 
     private var selectedFiles: [RemoteFile] { model.files.filter { selection.contains($0.id) } }
 
@@ -108,6 +109,11 @@ struct FilePanel: View {
                 chmodTargets = []
             }
             Button("취소", role: .cancel) { chmodTargets = [] }
+        }
+        .sheet(item: $sendRequest) { req in
+            SendToPaneSheet(request: req) { dir, overwrite in
+                model.send(req.files, to: req.target.pane, directory: dir, overwrite: overwrite)
+            }
         }
         .confirmationDialog(deleteTargets.count == 1 ? "‘\(deleteTargets.first?.name ?? "")’을(를) 서버에서 삭제할까요?" : "\(deleteTargets.count)개 항목을 서버에서 삭제할까요?",
                             isPresented: Binding(get: { !deleteTargets.isEmpty }, set: { if !$0 { deleteTargets = [] } })) {
@@ -240,6 +246,26 @@ struct FilePanel: View {
         return dirs + files
     }
 
+    /// 다른 패널로 보내기 ▸ (이 탭 / 다른 탭 / 다른 창으로 묶어 보인다)
+    @ViewBuilder
+    private func sendMenu(_ list: [RemoteFile]) -> some View {
+        let targets = model.sendTargets()
+        Menu("다른 패널로 보내기") {
+            if targets.isEmpty {
+                Text("보낼 수 있는 다른 SSH 패널이 없습니다")
+            } else {
+                let groups = targets.reduce(into: [String]()) { if !$0.contains($1.group) { $0.append($1.group) } }
+                ForEach(groups, id: \.self) { g in
+                    Section(g) {
+                        ForEach(targets.filter { $0.group == g }) { t in
+                            Button(t.label) { sendRequest = SendRequest(files: list, target: t) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     @ViewBuilder
     private func contextMenu(_ ids: Set<RemoteFile.ID>) -> some View {
         let list = model.files.filter { ids.contains($0.id) }
@@ -253,6 +279,7 @@ struct FilePanel: View {
         if !list.isEmpty {
             Button("다운로드 폴더로 내려받기") { model.download(list) }
             Button("다른 곳에 내려받기…") { model.downloadChoosingFolder(list) }
+            sendMenu(list)
             Divider()
             if list.count == 1, let f = list.first {
                 Button("이름 바꾸기…") { renameText = f.name; renameTarget = f }
@@ -385,9 +412,9 @@ struct TransferRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {
-                Image(systemName: item.direction == .upload ? "arrow.up.circle" : "arrow.down.circle")
-                    .foregroundStyle(item.direction == .upload ? .blue : .green)
-                    .accessibilityLabel(item.direction == .upload ? "올리기" : "내려받기")
+                Image(systemName: directionSymbol)
+                    .foregroundStyle(directionColor)
+                    .accessibilityLabel(directionLabel)
                 Text(item.name).font(.caption).lineLimit(1)
                 Spacer()
                 Text(methodBadge)
@@ -395,8 +422,8 @@ struct TransferRow: View {
                     .padding(.horizontal, 4)
                     .background(RoundedRectangle(cornerRadius: 3).stroke(Color.secondary.opacity(0.5)))
                     .foregroundStyle(.secondary)
-                    .help("전송 방식: \(item.method.label)")
-                    .accessibilityLabel("전송 방식 \(item.method.label)")
+                    .help(item.relay == nil ? "전송 방식: \(item.method.label)" : "Mac 을 거쳐 서버에서 서버로 보냅니다")
+                    .accessibilityLabel(item.relay == nil ? "전송 방식 \(item.method.label)" : "Mac 중계")
                 switch item.state {
                 case .queued, .running:
                     Button { item.cancel(); transfers.objectWillChange.send() } label: { Image(systemName: "xmark.circle") }
@@ -404,8 +431,8 @@ struct TransferRow: View {
                         .help("취소")
                         .accessibilityLabel("\(item.name) 전송 취소")
                 case .done:
-                    if item.direction == .download {
-                        Button { NSWorkspace.shared.activateFileViewerSelecting([item.localURL]) } label: { Image(systemName: "magnifyingglass") }
+                    if item.direction == .download, let url = item.localURL {
+                        Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: { Image(systemName: "magnifyingglass") }
                             .buttonStyle(.borderless)
                             .help("Finder 에서 보기")
                             .accessibilityLabel("Finder 에서 보기")
@@ -430,18 +457,112 @@ struct TransferRow: View {
     }
 
     private var methodBadge: String {
-        item.method == .parallel ? "병렬×\(item.streams)" : item.method.shortLabel
+        if item.relay != nil { return "중계" }
+        return item.method == .parallel ? "병렬×\(item.streams)" : item.method.shortLabel
+    }
+
+    private var directionSymbol: String {
+        switch item.direction {
+        case .upload: return "arrow.up.circle"
+        case .download: return "arrow.down.circle"
+        case .relay: return "arrow.left.arrow.right.circle"
+        }
+    }
+    private var directionColor: Color {
+        switch item.direction {
+        case .upload: return .blue
+        case .download: return .green
+        case .relay: return .purple
+        }
+    }
+    private var directionLabel: String {
+        switch item.direction {
+        case .upload: return "올리기"
+        case .download: return "내려받기"
+        case .relay: return "다른 서버로 보내기, \(item.route)"
+        }
     }
 
     private var detail: String {
         let done = ByteCountFormatter.string(fromByteCount: item.doneBytes, countStyle: .file)
         let total = ByteCountFormatter.string(fromByteCount: item.totalBytes, countStyle: .file)
         switch item.state {
-        case .queued: return "대기 중 · \(item.serverName)"
-        case .running: return "\(done) / \(total) · \(item.speedText)" + (item.currentFile.isEmpty ? "" : " · \(item.currentFile)")
-        case .done: return "\(total) 완료 · \(item.serverName)"
+        case .queued: return "대기 중 · \(item.route)"
+        case .running:
+            return "\(done) / \(total) · \(item.speedText)" + (item.relay != nil ? " · \(item.route)" : "")
+                + (item.currentFile.isEmpty ? "" : " · \(item.currentFile)")
+        case .done:
+            if let made = item.resultPath { return "\(total) 완료 · \(item.route):\(made)" }
+            return "\(total) 완료 · \(item.route)"
         case .failed(let m): return "실패: \(m)"
         case .cancelled: return "취소됨"
+        }
+    }
+}
+
+/// 다른 패널로 보낼 파일과 받을 패널
+struct SendRequest: Identifiable {
+    let id = UUID()
+    let files: [RemoteFile]
+    let target: SendTarget
+}
+
+/// 보내기 전 확인: 무엇을 어디로 보내는지 보여 주고 받을 폴더와 같은 이름 처리를 고른다
+struct SendToPaneSheet: View {
+    let request: SendRequest
+    let onSend: (String, Bool) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var directory = ""
+    @State private var overwrite = false
+    @FocusState private var focused: Bool
+
+    private var sourceName: String { request.files.first.map { ($0.path as NSString).deletingLastPathComponent } ?? "" }
+    private var what: String {
+        request.files.count == 1 ? request.files[0].name : "\(request.files[0].name) 외 \(request.files.count - 1)개"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("다른 패널로 보내기").font(.title3.bold())
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+                GridRow {
+                    Text("보낼 것").foregroundStyle(.secondary)
+                    Text(what).lineLimit(2).textSelection(.enabled)
+                }
+                GridRow {
+                    Text("받는 서버").foregroundStyle(.secondary)
+                    Text(request.target.pane.displayName + "  (" + (request.target.pane.profile?.address ?? "") + ")")
+                }
+                GridRow {
+                    Text("받을 폴더").foregroundStyle(.secondary)
+                    TextField("예: /home/user 또는 ~", text: $directory)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.body.monospaced())
+                        .focused($focused)
+                        .frame(minWidth: 320)
+                        .accessibilityLabel("받을 폴더")
+                        .accessibilityHint("받는 서버의 폴더 경로. 물결표는 로그인 폴더입니다.")
+                }
+            }
+            Toggle("같은 이름이 있으면 덮어쓰기 (끄면 ‘이름 (1)’로 저장)", isOn: $overwrite)
+            Text("Mac 을 거쳐 서버에서 서버로 바로 옮깁니다. 이 Mac 에는 파일이 남지 않고, 비밀번호는 서버로 보내지 않습니다.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("취소", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("보내기") {
+                    onSend(directory, overwrite)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(directory.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+        .onAppear {
+            directory = FileBrowserModel.defaultDirectory(for: request.target.pane)
+            focused = true
         }
     }
 }

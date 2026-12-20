@@ -4,7 +4,16 @@ import SwiftUI
 /// 파일 전송 하나 (폴더면 하위까지)
 @MainActor
 final class TransferItem: ObservableObject, Identifiable {
-    enum Direction { case upload, download }
+    enum Direction { case upload, download, relay }
+
+    /// 패널 → 패널 전송에서 받는 쪽 (보내는 쪽은 client · remotePath · serverName)
+    struct RelayTarget {
+        let client: SFTPClient
+        let directory: String
+        let serverName: String
+        let method: TransferMethod
+        let overwrite: Bool
+    }
     enum State: Equatable {
         case queued, running, done
         case failed(String)
@@ -15,12 +24,16 @@ final class TransferItem: ObservableObject, Identifiable {
     let id = UUID()
     let direction: Direction
     let name: String
-    let localURL: URL
+    /// 올리기·내려받기의 Mac 쪽 파일 (패널 → 패널 전송에는 없음)
+    let localURL: URL?
     let remotePath: String
     let client: SFTPClient
     let serverName: String
     let method: TransferMethod
     let streams: Int
+    let relay: RelayTarget?
+    /// 패널 → 패널 전송이 끝난 뒤 받는 서버에 실제로 만든 경로
+    @Published var resultPath: String?
     var onComplete: (() -> Void)?
     /// 전송 중 알릴 것 (예: 서버에 scp 가 없어 SFTP 로 바꿈, 병렬 연결 수가 줄어듦)
     @Published var notice: String?
@@ -42,7 +55,32 @@ final class TransferItem: ObservableObject, Identifiable {
         self.serverName = serverName
         self.method = method
         self.streams = streams
+        self.relay = nil
         self.name = direction == .upload ? localURL.lastPathComponent : (remotePath as NSString).lastPathComponent
+    }
+
+    /// 패널 → 패널: 보내는 서버의 remotePath 를 받는 서버의 폴더로
+    init(relayFrom remotePath: String, client: SFTPClient, serverName: String, method: TransferMethod, to target: RelayTarget) {
+        self.direction = .relay
+        self.localURL = nil
+        self.remotePath = remotePath
+        self.client = client
+        self.serverName = serverName
+        self.method = method
+        self.streams = 1
+        self.relay = target
+        self.name = (remotePath as NSString).lastPathComponent
+    }
+
+    /// 목록에 보일 서버 이름 (패널 → 패널은 ‘A → B’)
+    var route: String {
+        guard let r = relay else { return serverName }
+        return "\(serverName) → \(r.serverName)"
+    }
+
+    /// 이 전송이 쓰는 연결들 (같은 연결로 동시에 두 전송을 돌리지 않는다)
+    var clientKeys: [ObjectIdentifier] {
+        [ObjectIdentifier(client)] + (relay.map { [ObjectIdentifier($0.client)] } ?? [])
     }
 
     var fraction: Double { totalBytes > 0 ? min(1, Double(doneBytes) / Double(totalBytes)) : 0 }
@@ -89,8 +127,13 @@ final class TransferManager: ObservableObject {
     }
 
     func retry(_ item: TransferItem) {
-        let copy = TransferItem(direction: item.direction, localURL: item.localURL, remotePath: item.remotePath,
+        let copy: TransferItem
+        if let r = item.relay {
+            copy = TransferItem(relayFrom: item.remotePath, client: item.client, serverName: item.serverName, method: item.method, to: r)
+        } else {
+            copy = TransferItem(direction: item.direction, localURL: item.localURL!, remotePath: item.remotePath,
                                 client: item.client, serverName: item.serverName, method: item.method, streams: item.streams)
+        }
         copy.onComplete = item.onComplete
         items.removeAll { $0.id == item.id }
         enqueue(copy)
@@ -98,9 +141,9 @@ final class TransferManager: ObservableObject {
 
     private func pump() {
         for item in items where item.state == .queued {
-            let key = ObjectIdentifier(item.client)
-            guard !busy.contains(key) else { continue }
-            busy.insert(key)
+            let keys = item.clientKeys
+            guard busy.isDisjoint(with: keys) else { continue }
+            busy.formUnion(keys)
             run(item)
         }
     }
@@ -111,7 +154,11 @@ final class TransferManager: ObservableObject {
         let direction = item.direction
         let local = item.localURL
         let remote = item.remotePath
-        let engine = Engine(method: item.method, client: item.client, streams: item.streams, flag: flag)
+        // 패널 → 패널 전송은 RelayEngine 이 옮긴다 (Engine 은 쓰지 않으므로 보조 연결을 만들지 않게 sftp 로 둔다)
+        let engine = Engine(method: item.relay == nil ? item.method : .sftp, client: item.client, streams: item.streams, flag: flag)
+        let relayEngine = item.relay.map {
+            RelayEngine(source: item.client, sourceMethod: item.method, dest: $0.client, destMethod: $0.method, flag: flag)
+        }
 
         // 진행률은 0.1초마다만 화면에 반영한다
         let progress = ProgressBox()
@@ -121,34 +168,41 @@ final class TransferManager: ObservableObject {
                 item.doneBytes = done
                 if total > 0 { item.totalBytes = total }
                 item.currentFile = file
-                if let n = engine.notice, item.notice != n { item.notice = n }
+                if let n = relayEngine?.notice ?? engine.notice, item.notice != n { item.notice = n }
                 item.objectWillChange.send()
             }
         }
 
         Task {
             do {
-                try await item.client.run { c in
-                    switch direction {
-                    case .upload:
-                        progress.setTotal(Self.localSize(local))
-                        try Self.upload(c, engine: engine, local: local, remote: remote, progress: progress, flag: flag)
-                    case .download:
-                        progress.setTotal(Int64(try c.remoteSize(remote).bytes))
-                        try Self.download(c, engine: engine, remote: remote, local: local, progress: progress, flag: flag)
+                if let relayEngine, let target = item.relay {
+                    item.resultPath = try await relayEngine.relay(remote, intoDir: target.directory, overwrite: target.overwrite, progress: progress)
+                } else {
+                    try await item.client.run { c in
+                        switch direction {
+                        case .upload:
+                            progress.setTotal(Self.localSize(local!))
+                            try Self.upload(c, engine: engine, local: local!, remote: remote, progress: progress, flag: flag)
+                        case .download:
+                            progress.setTotal(Int64(try c.remoteSize(remote).bytes))
+                            try Self.download(c, engine: engine, remote: remote, local: local!, progress: progress, flag: flag)
+                        case .relay:
+                            break
+                        }
                     }
                 }
                 engine.finish()
-                item.notice = engine.notice
+                item.notice = relayEngine?.notice ?? engine.notice
                 item.state = .done
-                announce("\(item.name) \(direction == .upload ? "올리기" : "내려받기") 완료")
+                let verb = switch direction { case .upload: "올리기"; case .download: "내려받기"; case .relay: "보내기" }
+                announce("\(item.name) \(verb) 완료")
                 item.onComplete?()
             } catch SSHError.cancelled {
                 engine.finish()
                 item.state = .cancelled
             } catch {
                 engine.finish()
-                item.notice = engine.notice
+                item.notice = relayEngine?.notice ?? engine.notice
                 item.state = .failed(error.localizedDescription)
                 announce("\(item.name) 전송 실패")
             }
@@ -156,7 +210,7 @@ final class TransferManager: ObservableObject {
             let (done, total, _) = progress.snapshot()
             item.doneBytes = done
             item.totalBytes = max(total, done)
-            busy.remove(ObjectIdentifier(item.client))
+            busy.subtract(item.clientKeys)
             // 항목의 상태만 바뀌면 이 객체를 보는 화면(진행 중 건수, 상태 표시줄)은 갱신되지 않는다
             objectWillChange.send()
             pump()

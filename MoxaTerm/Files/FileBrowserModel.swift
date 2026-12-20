@@ -193,6 +193,52 @@ final class FileBrowserModel: ObservableObject {
         }
     }
 
+    // MARK: 패널 → 패널
+
+    /// 파일을 보낼 수 있는 다른 SSH 패널. 이 창의 패널이 먼저, 다른 창은 그다음.
+    func sendTargets() -> [SendTarget] {
+        guard let me = pane else { return [] }
+        let windows = WorkspaceRegistry.shared.live
+        let mine = me.workspace
+        let ordered = windows.filter { $0 === mine } + windows.filter { $0 !== mine }
+        var result: [SendTarget] = []
+        for ws in ordered {
+            for tab in ws.tabs {
+                for p in tab.panes where p !== me && !p.isLocal {
+                    let group = ws !== mine ? "다른 창 · \(tab.title)" : (tab === ws.selectedTab ? "이 탭" : "탭 · \(tab.title)")
+                    result.append(SendTarget(pane: p, group: group))
+                }
+            }
+        }
+        return result
+    }
+
+    /// 받을 폴더의 기본값: 그 패널 터미널의 현재 폴더 → 그 패널 파일 창의 폴더 → 로그인 폴더(~)
+    static func defaultDirectory(for target: TerminalPane) -> String {
+        if let d = target.currentDirectory, !d.isEmpty { return d }
+        if let d = target.files?.path, !d.isEmpty { return d }
+        return "~"
+    }
+
+    /// 선택한 파일·폴더를 다른 패널의 서버로 보낸다 (Mac 을 거쳐 중계)
+    func send(_ list: [RemoteFile], to target: TerminalPane, directory: String, overwrite: Bool) {
+        guard let transfers = pane?.workspace?.transfers, let dest = target.files, let destProfile = target.profile else { return }
+        let relay = TransferItem.RelayTarget(client: dest.transferClient, directory: directory, serverName: destProfile.displayName,
+                                             method: destProfile.transferMethod, overwrite: overwrite)
+        for f in list {
+            let item = TransferItem(relayFrom: f.path, client: transferClient, serverName: profile.displayName,
+                                    method: currentProfile.transferMethod, to: relay)
+            // 받는 패널의 파일 창이 그 폴더를 보고 있으면 새로 고친다
+            item.onComplete = { [weak dest, weak item] in
+                guard let dest, let made = item?.resultPath else { return }
+                if (made as NSString).deletingLastPathComponent == dest.path { dest.refresh() }
+            }
+            transfers.enqueue(item)
+        }
+        let names = list.count == 1 ? "‘\(list[0].name)’" : "\(list.count)개 항목"
+        announce("\(names)을(를) \(destProfile.displayName)(으)로 보냅니다")
+    }
+
     func downloadChoosingFolder(_ list: [RemoteFile]) {
         let panel = NSOpenPanel()
         panel.title = "내려받을 폴더 선택"
@@ -356,5 +402,18 @@ final class RemoteEditSession: ObservableObject, Identifiable {
     func stop() {
         timer?.invalidate()
         timer = nil
+    }
+}
+
+/// ‘다른 패널로 보내기’ 메뉴의 한 줄
+struct SendTarget: Identifiable {
+    let pane: TerminalPane
+    /// 메뉴에서 묶어 보일 이름: ‘이 탭’, ‘탭 · 이름’, ‘다른 창 · 이름’
+    let group: String
+    var id: UUID { pane.id }
+
+    /// 예: test-02 — /home/user02
+    @MainActor var label: String {
+        "\(pane.displayName) — \(FileBrowserModel.defaultDirectory(for: pane))"
     }
 }
