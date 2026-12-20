@@ -17,7 +17,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    MARKETING_VERSION: "1.0.0"
+    MARKETING_VERSION: "1.1.0"
     CURRENT_PROJECT_VERSION: "1"
 
 targets:
@@ -49,6 +49,11 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.developer-tools
         NSHumanReadableCopyright: ""
+        # 파일 창에서 다른 패널로 끌어 놓을 때 쓰는 앱 안 전용 자료 형식
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.moxaterm.remote-file
+            UTTypeDescription: MoxaTerm 원격 파일
+            UTTypeConformsTo: [public.data]
     entitlements:
       path: MoxaTerm/MoxaTerm.entitlements
       properties:

@@ -231,7 +231,7 @@ final class ParallelTransfer: @unchecked Sendable {
         activeStreams = workers.count + 1
     }
 
-    private static func ranges(size: UInt64, parts: Int) -> [(UInt64, UInt64)] {
+    static func ranges(size: UInt64, parts: Int) -> [(UInt64, UInt64)] {
         let mb: UInt64 = 1024 * 1024
         var chunk = (size + UInt64(parts) - 1) / UInt64(parts)
         chunk = (chunk + mb - 1) / mb * mb

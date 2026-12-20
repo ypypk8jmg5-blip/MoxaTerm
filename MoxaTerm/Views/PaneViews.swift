@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - 터미널 NSView 호스트
 
@@ -163,6 +164,7 @@ struct PaneView: View {
     @ObservedObject var tab: TerminalTab
     @EnvironmentObject var workspace: Workspace
     @State private var dropTargeted = false
+    @State private var fileDropTargeted = false
 
     private var isFocused: Bool { tab.focusedPaneID == pane.id || tab.panes.count == 1 }
     private var receives: Bool { tab.receivesBroadcast(pane) }
@@ -179,6 +181,20 @@ struct PaneView: View {
                     DisconnectedBanner(pane: pane, message: msg)
                 }
             }
+            .overlay {
+                if fileDropTargeted {
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8]))
+                        .background(Color.accentColor.opacity(0.08))
+                        .overlay(Text(fileDropHint).padding(8).background(.regularMaterial, in: Capsule()).padding(8))
+                        .allowsHitTesting(false)
+                }
+            }
+            // 다른 패널의 파일 창에서 끌어 온 파일을 이 패널의 현재 폴더로 보낸다 (확인 창이 열린다)
+            .onDrop(of: pane.isLocal ? [] : [.moxaRemoteFile], isTargeted: $fileDropTargeted) { providers in
+                RemoteFileDrag.load(providers) { drags in workspace.requestSend(drags, to: pane) }
+                return true
+            }
         }
         .overlay(
             RoundedRectangle(cornerRadius: 2)
@@ -186,6 +202,11 @@ struct PaneView: View {
                 .allowsHitTesting(false)
         )
         .contentShape(Rectangle())
+    }
+
+    private var fileDropHint: String {
+        if RemoteFileDrag.current == pane.id { return "같은 패널의 파일입니다" }
+        return "여기에 놓으면 \(pane.displayName):\(FileBrowserModel.defaultDirectory(for: pane)) 로 보냅니다"
     }
 
     private var borderColor: Color {

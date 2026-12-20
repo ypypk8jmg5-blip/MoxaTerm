@@ -39,6 +39,7 @@ struct MainView: View {
         .sheet(isPresented: $workspace.showShortcuts) { ShortcutsHelpView() }
         .sheet(isPresented: $workspace.showSaveWorkspace) { SaveWorkspaceSheet() }
         .sheet(isPresented: $workspace.showQuickConnect) { QuickConnectSheet() }
+        .sheet(item: $workspace.sendRequest) { req in SendToPaneSheet(request: req, transfers: workspace.transfers) }
         .controlSize(settings.largeUI ? .large : .regular)
         .environment(\.uiScale, settings.largeUI ? 1.35 : 1)
         .onChange(of: workspace.showSidebar) { _, show in columnVisibility = show ? .all : .detailOnly }

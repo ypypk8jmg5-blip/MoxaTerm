@@ -4,6 +4,7 @@
 #   scripts/test-servers.sh up      # 이미지 빌드 + 컨테이너 10개 실행 (127.0.0.1:2201~2210)
 #   scripts/test-servers.sh status  # 상태 보기
 #   scripts/test-servers.sh down    # 컨테이너 삭제 (이미지와 계정 파일은 남김)
+#   scripts/test-servers.sh trust 01 02  # test-01 사용자가 test-02 에 키로 접속하게 함 (서버끼리 직접 보내기 시험용)
 #   scripts/test-servers.sh purge   # 컨테이너·이미지·계정 파일 모두 삭제
 #
 # 계정은 서버마다 user01~user10, 비밀번호는 무작위로 만들어
@@ -56,10 +57,28 @@ down() {
   echo "containers removed"
 }
 
+# 컨테이너 안에서만: A 의 사용자에게 키를 만들어 B 의 authorized_keys 에 넣고, B 의 서버 키를 A 의 known_hosts 에 적는다.
+# 이 Mac 의 ~/.ssh 는 건드리지 않는다. 직접 보내기 주소를 출력한다.
+trust() {
+  a="$1"; b="$2"
+  ua="user$a"; ub="user$b"
+  ipb=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$PREFIX-$b")
+  pub=$(docker exec -u "$ua" "$PREFIX-$a" sh -c '
+    mkdir -p ~/.ssh && chmod 700 ~/.ssh
+    [ -f ~/.ssh/id_ed25519 ] || ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519
+    ssh-keyscan -t ed25519 '"$ipb"' 2>/dev/null >> ~/.ssh/known_hosts
+    cat ~/.ssh/id_ed25519.pub')
+  echo "$pub" | docker exec -i -u "$ub" "$PREFIX-$b" sh -c \
+    'mkdir -p ~/.ssh && chmod 700 ~/.ssh && k=$(cat) && (grep -qxF "$k" ~/.ssh/authorized_keys 2>/dev/null || echo "$k" >> ~/.ssh/authorized_keys) && chmod 600 ~/.ssh/authorized_keys'
+  docker exec -u "$ua" "$PREFIX-$a" ssh -o BatchMode=yes "$ub@$ipb" true
+  echo "test-$a → test-$b 키 접속 준비됨. 직접 보내기 주소: $ub@$ipb"
+}
+
 case "${1:-}" in
   up) up ;;
+  trust) trust "${2:?보내는 번호 (예: 01)}" "${3:?받는 번호 (예: 02)}" ;;
   status) status ;;
   down) down ;;
   purge) down; docker rmi -f "$IMAGE" >/dev/null 2>&1 || true; rm -rf "$SECRETS"; echo "purged" ;;
-  *) sed -n '2,10p' "$0"; exit 1 ;;
+  *) sed -n '2,11p' "$0"; exit 1 ;;
 esac

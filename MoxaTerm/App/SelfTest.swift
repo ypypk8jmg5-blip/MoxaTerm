@@ -1,3 +1,4 @@
+import CLibSSH2
 import Foundation
 import Security
 
@@ -23,7 +24,8 @@ enum SelfTest {
         }
         if let i = args.firstIndex(of: "--selftest-relay"), args.count >= i + 4 {
             let (tsv, a, b) = (args[i + 1], args[i + 2], args[i + 3])
-            Thread.detachNewThread { relayTest(tsv: tsv, from: a, to: b) }
+            let extra = Array(args[(i + 4)...].prefix { !$0.hasPrefix("-") })
+            Thread.detachNewThread { relayTest(tsv: tsv, from: a, to: b, extra: extra) }
             return
         }
         guard let i = args.firstIndex(of: "--selftest"), args.count >= i + 5 else { return }
@@ -57,10 +59,11 @@ enum SelfTest {
     }
 
     // MARK: 패널 → 패널 (서버 → 서버 중계) 점검
-    // MoxaTerm --selftest-relay <credentials.tsv> <보내는 세션 이름> <받는 세션 이름>
+    // MoxaTerm --selftest-relay <credentials.tsv> <보내는 세션 이름> <받는 세션 이름> [동시에 받을 세션 이름…]
+    // MOXATERM_TEST_DIRECT=user@host[:port] 이면 보내는 서버 → 받는 서버 직접 보내기도 점검한다 (키가 준비돼 있어야 함)
     // 비밀번호는 tsv 에서 읽는다 (명령줄에 드러나지 않게). 두 서버의 /tmp 에만 쓰고 끝나면 지운다.
 
-    private static func relayTest(tsv: String, from: String, to: String) {
+    private static func relayTest(tsv: String, from: String, to: String, extra: [String] = []) {
         guard let text = try? String(contentsOfFile: tsv, encoding: .utf8) else { log("FAIL relay  \(tsv) 를 읽을 수 없음"); exit(1) }
         var rows: [String: [String]] = [:]
         for line in text.split(separator: "\n").dropFirst() {
@@ -107,45 +110,70 @@ enum SelfTest {
         try? small.write(to: smallURL)
         let fileName = "원본 파일.bin"
 
+        // 같은 서버 복사 점검용: 보내는 서버에 연결을 하나 더
+        let src2 = client(ra, "relay-src2")
+        let links = ["링크.txt": "a.txt", "링크 폴더": "하위", "끊어진 링크": "없는 파일"]
+
         check("relay setup") {
             try sync {
                 try await src.run { c in
                     try c.mkdir(srcDir)
                     try c.upload(local, to: srcDir + "/" + fileName, progress: { _ in }, cancelled: { false })
                     try c.chmod(srcDir + "/" + fileName, mode: 0o640)
-                    // 폴더 트리: 폴더/a.txt, 폴더/하위/b.txt, 빈 폴더
+                    // 폴더 트리: 폴더/a.txt, 폴더/하위/b.txt, 빈 폴더, 심볼릭 링크 셋 (파일·폴더·끊어진 것)
                     try c.mkdir(srcDir + "/폴더")
                     try c.mkdir(srcDir + "/폴더/하위")
                     try c.mkdir(srcDir + "/폴더/빈 폴더")
                     try c.upload(smallURL, to: srcDir + "/폴더/a.txt", progress: { _ in }, cancelled: { false })
                     try c.upload(smallURL, to: srcDir + "/폴더/하위/b.txt", progress: { _ in }, cancelled: { false })
                     try c.chmod(srcDir + "/폴더/하위/b.txt", mode: 0o600)
+                    for (name, target) in links { try c.placeSymlink(srcDir + "/폴더/" + name, pointingTo: target) }
+                    for (name, target) in links {
+                        let got = try c.readlink(srcDir + "/폴더/" + name)
+                        guard got == target else { throw SSHError.sftp("링크 만들기 확인 실패: \(name) → \(got)") }
+                    }
                 }
                 try await dst.run { c in try c.mkdir(dstDir) }
             }
-            return "\(ra[0]) → \(rb[0]), \(data.count) bytes"
+            return "\(ra[0]) → \(rb[0]), \(data.count) bytes, 링크 \(links.count)개"
         }
 
-        func fetch(_ path: String) throws -> Data {
+        func fetch(_ path: String, from c: SFTPClient? = nil) throws -> Data {
             let back = tmp.appendingPathComponent("back-\(UUID().uuidString.prefix(6))")
-            try sync { try await dst.run { c in try c.download(path, to: back, progress: { _ in }, cancelled: { false }) } }
+            try sync { try await (c ?? dst).run { c in try c.download(path, to: back, progress: { _ in }, cancelled: { false }) } }
             defer { try? FileManager.default.removeItem(at: back) }
             return try Data(contentsOf: back)
         }
-        func perms(_ path: String) throws -> String {
+        func perms(_ path: String, on c: SFTPClient? = nil) throws -> String {
             let dir = (path as NSString).deletingLastPathComponent
-            return try sync { try await dst.run { c in try c.list(dir).first { $0.path == path }?.permissionString ?? "?" } }
+            return try sync { try await (c ?? dst).run { c in try c.list(dir).first { $0.path == path }?.permissionString ?? "?" } }
+        }
+        func relay(_ engine: RelayEngine, _ path: String, into dir: String, _ conflict: ConflictPolicy = .rename,
+                   progress: ProgressBox = ProgressBox()) throws -> String {
+            guard let made = try sync({ try await engine.relay(path, intoDir: dir, conflict: conflict, progress: progress) }) else {
+                throw SSHError.sftp("건너뜀 (예상하지 않음)")
+            }
+            return made
+        }
+        func checkLinks(_ dir: String, on c: SFTPClient) throws {
+            try sync {
+                try await c.run { c in
+                    for (name, target) in links {
+                        let got = try c.readlink(dir + "/" + name)
+                        guard got == target else { throw SSHError.sftp("링크 다름: \(name) → \(got)") }
+                    }
+                }
+            }
         }
 
         for (sm, dm) in [(TransferMethod.scp, TransferMethod.scp), (.sftp, .sftp), (.scp, .sftp), (.sftp, .scp)] {
             check("relay file \(sm.rawValue)→\(dm.rawValue)") {
-                let flag = AtomicFlag()
-                let engine = RelayEngine(source: src, sourceMethod: sm, dest: dst, destMethod: dm, flag: flag)
+                let engine = RelayEngine(source: src, sourceMethod: sm, dest: dst, destMethod: dm, flag: AtomicFlag())
                 let progress = ProgressBox()
                 let sub = dstDir + "/\(sm.rawValue)-\(dm.rawValue)"
                 try sync { try await dst.run { c in try c.mkdir(sub) } }
                 let t0 = Date()
-                let made = try sync { try await engine.relay(srcDir + "/" + fileName, intoDir: sub, overwrite: false, progress: progress) }
+                let made = try relay(engine, srcDir + "/" + fileName, into: sub, progress: progress)
                 let secs = Date().timeIntervalSince(t0)
                 guard made == sub + "/" + fileName else { throw SSHError.sftp("경로 다름: \(made)") }
                 let (moved, total, _) = progress.snapshot()
@@ -153,7 +181,7 @@ enum SelfTest {
                 guard try fetch(made) == data else { throw SSHError.sftp("내용 불일치") }
                 let p = try perms(made)
                 guard p == "-rw-r-----" else { throw SSHError.sftp("권한 불일치 \(p)") }
-                let left = try sync { try await dst.run { c in c.exists(made + ".moxapart") } }
+                let left = try sync { try await dst.run { c in c.lexists(made + ".moxapart") } }
                 guard !left else { throw SSHError.sftp("part 파일이 남음") }
                 var detail = String(format: "%.0f MB/s, perms %@", Double(data.count) / 1_048_576 / secs, p)
                 if let n = engine.notice { detail += " — \(n)" }
@@ -161,33 +189,48 @@ enum SelfTest {
             }
         }
 
-        check("relay folder tree") {
+        check("relay folder tree + links") {
             let engine = RelayEngine(source: src, sourceMethod: .scp, dest: dst, destMethod: .scp, flag: AtomicFlag())
-            let made = try sync { try await engine.relay(srcDir + "/폴더", intoDir: dstDir, overwrite: false, progress: ProgressBox()) }
+            let made = try relay(engine, srcDir + "/폴더", into: dstDir)
             guard made == dstDir + "/폴더" else { throw SSHError.sftp("경로 다름: \(made)") }
             guard try fetch(made + "/a.txt") == small, try fetch(made + "/하위/b.txt") == small else { throw SSHError.sftp("내용 불일치") }
             let empty = try sync { try await dst.run { c in c.exists(made + "/빈 폴더") } }
             guard empty else { throw SSHError.sftp("빈 폴더가 없음") }
             let p = try perms(made + "/하위/b.txt")
             guard p == "-rw-------" else { throw SSHError.sftp("권한 불일치 \(p)") }
-            return "a.txt, 하위/b.txt(\(p)), 빈 폴더"
+            try checkLinks(made, on: dst)
+            // 링크 폴더를 따라 들어가 내용을 복사하지 않았는지 (링크 자체여야 함)
+            let isLink = try sync { try await dst.run { c in
+                (try c.stat(made + "/링크 폴더", follow: false).permissions & UInt(LIBSSH2_SFTP_S_IFMT)) == UInt(LIBSSH2_SFTP_S_IFLNK)
+            } }
+            guard isLink else { throw SSHError.sftp("링크 폴더가 링크가 아님 (내용을 복사함)") }
+            return "a.txt, 하위/b.txt(\(p)), 빈 폴더, 링크 3개(끊어진 것 포함) 그대로"
         }
 
-        check("relay name conflict") {
+        check("relay conflicts") {
             let engine = RelayEngine(source: src, sourceMethod: .sftp, dest: dst, destMethod: .sftp, flag: AtomicFlag())
             let into = dstDir + "/폴더"
-            let renamed = try sync { try await engine.relay(srcDir + "/폴더/a.txt", intoDir: into, overwrite: false, progress: ProgressBox()) }
+            let renamed = try relay(engine, srcDir + "/폴더/a.txt", into: into, .rename)
             guard renamed == into + "/a (1).txt" else { throw SSHError.sftp("이름 바꾸기 안 됨: \(renamed)") }
-            let same = try sync { try await engine.relay(srcDir + "/폴더/a.txt", intoDir: into, overwrite: true, progress: ProgressBox()) }
+            let same = try relay(engine, srcDir + "/폴더/a.txt", into: into, .overwrite)
             guard same == into + "/a.txt" else { throw SSHError.sftp("덮어쓰기 안 됨: \(same)") }
-            let dirAgain = try sync { try await engine.relay(srcDir + "/폴더", intoDir: dstDir, overwrite: false, progress: ProgressBox()) }
+            let skipped = try sync { try await engine.relay(srcDir + "/폴더/a.txt", intoDir: into, conflict: .skip, progress: ProgressBox()) }
+            guard skipped == nil else { throw SSHError.sftp("건너뛰지 않음: \(skipped ?? "")") }
+            let dirAgain = try relay(engine, srcDir + "/폴더", into: dstDir, .rename)
             guard dirAgain == dstDir + "/폴더 (1)" else { throw SSHError.sftp("폴더 이름 바꾸기 안 됨: \(dirAgain)") }
-            return "a (1).txt, 덮어쓰기 a.txt, 폴더 (1)"
+            // 덮어쓰기 = 폴더 합치기: 받는 쪽에만 있는 파일은 남고, 링크·파일은 원본대로
+            try sync { try await dst.run { c in try c.upload(smallURL, to: into + "/받는 쪽에만.txt", progress: { _ in }, cancelled: { false }) } }
+            let merged = try relay(engine, srcDir + "/폴더", into: dstDir, .overwrite)
+            guard merged == dstDir + "/폴더" else { throw SSHError.sftp("합치기 안 됨: \(merged)") }
+            let kept = try sync { try await dst.run { c in c.exists(into + "/받는 쪽에만.txt") } }
+            guard kept else { throw SSHError.sftp("합칠 때 받는 쪽 파일이 사라짐") }
+            try checkLinks(merged, on: dst)
+            return "a (1).txt, 덮어쓰기 a.txt, 건너뛰기, 폴더 (1), 폴더 합치기"
         }
 
         check("relay home folder (~)") {
             let engine = RelayEngine(source: src, sourceMethod: .scp, dest: dst, destMethod: .scp, flag: AtomicFlag())
-            let made = try sync { try await engine.relay(srcDir + "/폴더/a.txt", intoDir: "~", overwrite: false, progress: ProgressBox()) }
+            let made = try relay(engine, srcDir + "/폴더/a.txt", into: "~")
             try sync { try await dst.run { c in try c.remove(made) } }
             return made
         }
@@ -195,7 +238,7 @@ enum SelfTest {
         check("relay missing folder") {
             let engine = RelayEngine(source: src, sourceMethod: .scp, dest: dst, destMethod: .scp, flag: AtomicFlag())
             do {
-                _ = try sync { try await engine.relay(srcDir + "/폴더/a.txt", intoDir: dstDir + "/없는 폴더", overwrite: false, progress: ProgressBox()) }
+                _ = try relay(engine, srcDir + "/폴더/a.txt", into: dstDir + "/없는 폴더")
             } catch {
                 return "거절: \(error.localizedDescription)"
             }
@@ -211,7 +254,7 @@ enum SelfTest {
                 try sync { try await dst.run { c in try c.mkdir(sub) } }
                 DispatchQueue.global().asyncAfter(deadline: .now() + 0.15) { flag.set() }
                 do {
-                    _ = try sync { try await engine.relay(srcDir + "/" + fileName, intoDir: sub, overwrite: false, progress: progress) }
+                    _ = try relay(engine, srcDir + "/" + fileName, into: sub, progress: progress)
                     throw SSHError.sftp("취소되지 않고 끝남 (파일이 너무 작을 수 있음)")
                 } catch SSHError.cancelled {}
                 let (moved, _, _) = progress.snapshot()
@@ -221,13 +264,311 @@ enum SelfTest {
             }
         }
 
+        // MARK: 같은 서버 안 복사 (cp -a)
+        let sameDir = srcDir + "/같은 서버"
+        check("same-server file") {
+            try sync { try await src2.run { c in try c.mkdir(sameDir) } }
+            let engine = RelayEngine(source: src, sourceMethod: .scp, dest: src2, destMethod: .scp, sameServer: true, flag: AtomicFlag())
+            let t0 = Date()
+            let made = try relay(engine, srcDir + "/" + fileName, into: sameDir)
+            let secs = Date().timeIntervalSince(t0)
+            guard made == sameDir + "/" + fileName else { throw SSHError.sftp("경로 다름: \(made)") }
+            guard engine.notice?.contains("같은 서버") == true else { throw SSHError.sftp("중계로 감: \(engine.notice ?? "-")") }
+            guard try fetch(made, from: src2) == data else { throw SSHError.sftp("내용 불일치") }
+            let p = try perms(made, on: src2)
+            guard p == "-rw-r-----" else { throw SSHError.sftp("권한 불일치 \(p)") }
+            return String(format: "%.2f초, perms %@", secs, p)
+        }
+
+        check("same-server folder + conflicts") {
+            let engine = RelayEngine(source: src, sourceMethod: .scp, dest: src2, destMethod: .scp, sameServer: true, flag: AtomicFlag())
+            let made = try relay(engine, srcDir + "/폴더", into: sameDir)
+            guard made == sameDir + "/폴더" else { throw SSHError.sftp("경로 다름: \(made)") }
+            try checkLinks(made, on: src2)
+            let renamed = try relay(engine, srcDir + "/폴더/a.txt", into: made, .rename)
+            guard renamed == made + "/a (1).txt" else { throw SSHError.sftp("이름 바꾸기 안 됨: \(renamed)") }
+            let skipped = try sync { try await engine.relay(srcDir + "/폴더/a.txt", intoDir: made, conflict: .skip, progress: ProgressBox()) }
+            guard skipped == nil else { throw SSHError.sftp("건너뛰지 않음") }
+            let over = try relay(engine, srcDir + "/폴더/a.txt", into: made, .overwrite)
+            guard over == made + "/a.txt" else { throw SSHError.sftp("덮어쓰기 안 됨: \(over)") }
+            try sync { try await src2.run { c in try c.upload(smallURL, to: made + "/받는 쪽에만.txt", progress: { _ in }, cancelled: { false }) } }
+            let merged = try relay(engine, srcDir + "/폴더", into: sameDir, .overwrite)
+            guard merged == made else { throw SSHError.sftp("합치기 안 됨: \(merged)") }
+            let kept = try sync { try await src2.run { c in c.exists(made + "/받는 쪽에만.txt") } }
+            guard kept else { throw SSHError.sftp("합칠 때 받는 쪽 파일이 사라짐") }
+            let dirAgain = try relay(engine, srcDir + "/폴더", into: sameDir, .rename)
+            guard dirAgain == sameDir + "/폴더 (1)" else { throw SSHError.sftp("폴더 이름 바꾸기 안 됨: \(dirAgain)") }
+            try checkLinks(dirAgain, on: src2)
+            return "링크 그대로, a (1).txt, 건너뛰기, 덮어쓰기, 합치기, 폴더 (1)"
+        }
+
+        check("same-server same spot") {
+            let engine = RelayEngine(source: src, sourceMethod: .scp, dest: src2, destMethod: .scp, sameServer: true, flag: AtomicFlag())
+            // 같은 폴더에 덮어쓰기 = 자기 자신 → 건너뜀
+            let same = try sync { try await engine.relay(srcDir + "/폴더", intoDir: srcDir, conflict: .overwrite, progress: ProgressBox()) }
+            guard same == nil, engine.notice?.contains("같아") == true else { throw SSHError.sftp("자기 자신에 덮어씀: \(same ?? "-")") }
+            // 폴더를 그 안의 하위 폴더로 → 거절
+            do {
+                _ = try relay(engine, srcDir + "/폴더", into: srcDir + "/폴더/하위")
+                throw SSHError.sftp("제 안으로 보내기를 막지 못함")
+            } catch SSHError.sftp(let m) where m.contains("안으로") {}
+            let intact = try sync { try await src2.run { c in try c.list(srcDir + "/폴더/하위").map(\.name) } }
+            guard intact == ["b.txt"] else { throw SSHError.sftp("하위 폴더가 바뀜: \(intact)") }
+            return "같은 자리 건너뜀, 제 안으로 보내기 거절"
+        }
+
+        check("same-server cancel") {
+            // cp 가 시간이 걸리도록 1GB 파일을 서버에서 만든다
+            let big = srcDir + "/big.bin"
+            let made = try sync { try await src2.run { c in try c.exec("dd if=/dev/zero of=\(RelayEngine.shellQuote(big)) bs=1M count=1024 2>/dev/null", cancelled: { false }) } }
+            guard made.status == 0 else { throw SSHError.sftp("큰 파일 만들기 실패: \(made.message)") }
+            let sub = sameDir + "/cancel"
+            try sync { try await src2.run { c in try c.mkdir(sub) } }
+            let flag = AtomicFlag()
+            let engine = RelayEngine(source: src, sourceMethod: .scp, dest: src2, destMethod: .scp, sameServer: true, flag: flag)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { flag.set() }
+            let t0 = Date()
+            do {
+                _ = try relay(engine, big, into: sub)
+                throw SSHError.sftp("취소되지 않고 끝남")
+            } catch SSHError.cancelled {}
+            let secs = Date().timeIntervalSince(t0)
+            Thread.sleep(forTimeInterval: 0.5)
+            let names = try sync { try await src2.run { c in try c.list(sub).map(\.name) } }
+            guard names.isEmpty else { throw SSHError.sftp("남은 파일: \(names)") }
+            let running = try sync { try await src2.run { c -> Bool in
+                let r = try c.exec("pgrep -x cp >/dev/null", cancelled: { false })
+                return r.status == 0
+            } }
+            guard !running else { throw SSHError.sftp("취소 뒤에도 서버에서 cp 가 돌고 있음") }
+            return String(format: "%.2f초 만에 멈춤, 남은 파일·cp 없음", secs)
+        }
+
+        check("same-server fallback") {
+            // 다른 서버인데 같은 서버로 잘못 판단해도, 원본이 안 보이므로 중계로 넘어간다
+            let engine = RelayEngine(source: src, sourceMethod: .scp, dest: dst, destMethod: .scp, sameServer: true, flag: AtomicFlag())
+            let made = try relay(engine, srcDir + "/폴더/a.txt", into: dstDir)
+            guard engine.notice?.contains("같은 서버") != true else { throw SSHError.sftp("다른 서버인데 서버 안 복사를 함") }
+            guard try fetch(made) == small else { throw SSHError.sftp("내용 불일치") }
+            return "중계로 전송: \(made)"
+        }
+
+        // MARK: 3단계 — 병렬 중계, 여러 대 동시, 서버끼리 직접, 내용 비교
+
+        func sendAll(_ engine: RelayEngine, _ path: String, _ dests: [RelayDestination], progress: ProgressBox = ProgressBox()) throws -> [RelayOutcome] {
+            try sync { try await engine.send(path, to: dests, progress: progress) }
+        }
+        func noPart(_ dir: String, on c: SFTPClient) throws {
+            let left = try sync { try await c.run { c in try c.list(dir).filter { $0.name.contains("moxapart") }.map(\.name) } }
+            guard left.isEmpty else { throw SSHError.sftp("임시 파일이 남음: \(left)") }
+        }
+
+        check("relay parallel ×4") {
+            let sub = dstDir + "/parallel"
+            try sync { try await dst.run { c in try c.mkdir(sub) } }
+            let engine = RelayEngine(source: src, sourceMethod: .parallel, dest: dst, destMethod: .scp, streams: 4, flag: AtomicFlag())
+            let progress = ProgressBox()
+            let t0 = Date()
+            let made = try relay(engine, srcDir + "/" + fileName, into: sub, progress: progress)
+            let secs = Date().timeIntervalSince(t0)
+            guard try fetch(made) == data else { throw SSHError.sftp("내용 불일치") }
+            let p = try perms(made)
+            guard p == "-rw-r-----" else { throw SSHError.sftp("권한 불일치 \(p)") }
+            let (moved, _, _) = progress.snapshot()
+            guard moved == Int64(data.count) else { throw SSHError.sftp("진행률 \(moved)") }
+            try noPart(sub, on: dst)
+            guard engine.notice?.contains("쌍으로 나눠") == true else { throw SSHError.sftp("병렬로 보내지 않음: \(engine.notice ?? "-")") }
+            return String(format: "%.0f MB/s — %@", Double(data.count) / 1_048_576 / secs, engine.notice ?? "")
+        }
+
+        check("relay parallel cancel") {
+            let sub = dstDir + "/parallel-cancel"
+            try sync { try await dst.run { c in try c.mkdir(sub) } }
+            let flag = AtomicFlag()
+            let engine = RelayEngine(source: src, sourceMethod: .parallel, dest: dst, destMethod: .parallel, streams: 4, flag: flag)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.15) { flag.set() }
+            do {
+                _ = try relay(engine, srcDir + "/" + fileName, into: sub)
+                throw SSHError.sftp("취소되지 않음")
+            } catch SSHError.cancelled {}
+            let left = try sync { try await dst.run { c in try c.list(sub).map(\.name) } }
+            guard left.isEmpty else { throw SSHError.sftp("남은 파일: \(left)") }
+            return "취소 뒤 남은 파일 없음"
+        }
+
+        check("relay verify (sha256)") {
+            let sub = dstDir + "/verify"
+            try sync { try await dst.run { c in try c.mkdir(sub) } }
+            let engine = RelayEngine(source: src, sourceMethod: .scp, streams: 1, verify: true, flag: AtomicFlag())
+            let d = RelayDestination(client: dst, method: .scp, name: rb[0], directory: sub, conflict: .rename)
+            let out = try sendAll(engine, srcDir + "/폴더", [d])
+            guard case .done = out[0] else { throw SSHError.sftp("결과: \(out[0])") }
+            guard let n = engine.notice, n.contains("sha256 일치") else { throw SSHError.sftp("비교 안 함: \(engine.notice ?? "-")") }
+            // 서버에서 계산한 값과 Mac 에서 SFTP 로 읽어 계산한 값이 같은지
+            let flag = AtomicFlag()
+            let server = try sync { try await RelayEngine.hashes(sub + "/폴더", on: dst, flag: flag) }
+            let mac = try sync { try await dst.run { c in try c.hashesOverSFTP(sub + "/폴더", cancelled: { false }) } }
+            guard server == mac, server.count == 2 else { throw SSHError.sftp("해시 다름: \(server) / \(mac)") }
+            // 받은 파일을 바꾸면 비교에서 잡힌다
+            let bad = tmp.appendingPathComponent("bad.txt")
+            try Data("tampered\n".utf8).write(to: bad)
+            try sync { try await dst.run { c in try c.upload(bad, to: sub + "/폴더/a.txt", progress: { _ in }, cancelled: { false }) } }
+            let a = try sync { try await RelayEngine.hashes(srcDir + "/폴더", on: src, flag: flag) }
+            let b = try sync { try await RelayEngine.hashes(sub + "/폴더", on: dst, flag: flag) }
+            guard a["./a.txt"] != b["./a.txt"], a["./하위/b.txt"] == b["./하위/b.txt"] else { throw SSHError.sftp("바뀐 파일을 못 잡음") }
+            return n
+        }
+
+        let extras = extra.compactMap { rows[$0] }.map { client($0, "relay-x-\($0[0])") }
+        if !extras.isEmpty {
+            check("fan-out setup") {
+                for x in extras { try sync { try await x.run { c in try c.mkdir(dstDir) } } }
+                return "받는 서버 \(extras.count + 1)대: \(([rb[0]] + extra).joined(separator: ", "))"
+            }
+            let all = [dst] + extras
+            let names = [rb[0]] + extra
+            check("fan-out file → \(all.count)대") {
+                let engine = RelayEngine(source: src, sourceMethod: .scp, streams: 4, flag: AtomicFlag())
+                let dests = zip(all, names).map { RelayDestination(client: $0, method: .scp, name: $1, directory: dstDir, conflict: .rename) }
+                let progress = ProgressBox()
+                let t0 = Date()
+                let out = try sendAll(engine, srcDir + "/" + fileName, dests, progress: progress)
+                let secs = Date().timeIntervalSince(t0)
+                for (k, o) in out.enumerated() {
+                    guard case .done(let path, let via) = o else { throw SSHError.sftp("\(names[k]): \(o)") }
+                    guard via.hasPrefix("중계") else { throw SSHError.sftp("길: \(via)") }
+                    guard try fetch(path, from: all[k]) == data else { throw SSHError.sftp("\(names[k]) 내용 불일치") }
+                    try noPart(dstDir, on: all[k])
+                }
+                let (moved, total, _) = progress.snapshot()
+                guard moved == total, total == Int64(data.count * all.count) else { throw SSHError.sftp("진행률 \(moved)/\(total)") }
+                let detail = String(format: "%.1f초, 원본 기준 %.0f MB/s, 받은 합계 %.0f MB/s", secs,
+                                    Double(data.count) / 1_048_576 / secs, Double(data.count * all.count) / 1_048_576 / secs)
+                // 비교: 원본 한 번 + 받은 서버 동시
+                let check = RelayEngine(source: src, sourceMethod: .scp, streams: 1, verify: true, flag: AtomicFlag())
+                let sub = dstDir + "/fan-verify"
+                for x in all { try sync { try await x.run { c in try c.mkdir(sub) } } }
+                let vd = zip(all, names).map { RelayDestination(client: $0, method: .scp, name: $1, directory: sub, conflict: .rename) }
+                let v0 = Date()
+                let vout = try sendAll(check, srcDir + "/" + fileName, vd)
+                guard vout.allSatisfy({ if case .done = $0 { return true }; return false }), check.notice?.contains("\(all.count)대") == true else {
+                    throw SSHError.sftp("비교 결과: \(vout) \(check.notice ?? "")")
+                }
+                return detail + String(format: " · 비교 포함 다시 보내기 %.1f초", Date().timeIntervalSince(v0))
+            }
+            check("fan-out folder + one bad target") {
+                let engine = RelayEngine(source: src, sourceMethod: .sftp, streams: 1, flag: AtomicFlag())
+                var dests = zip(all, names).map { RelayDestination(client: $0, method: .sftp, name: $1, directory: dstDir, conflict: .rename) }
+                dests[dests.count - 1] = RelayDestination(client: all.last!, method: .sftp, name: names.last!, directory: dstDir + "/없는 폴더",
+                                                          conflict: .rename)
+                let out = try sendAll(engine, srcDir + "/폴더", dests)
+                for (k, o) in out.enumerated() {
+                    if k == out.count - 1 {
+                        guard case .failed(let e) = o, e.localizedDescription.contains("받을 폴더가 없습니다") else {
+                            throw SSHError.sftp("없는 폴더인데: \(o)")
+                        }
+                        continue
+                    }
+                    guard case .done(let path, _) = o else { throw SSHError.sftp("\(names[k]): \(o)") }
+                    guard try fetch(path + "/하위/b.txt", from: all[k]) == small else { throw SSHError.sftp("\(names[k]) 내용 불일치") }
+                    try checkLinks(path, on: all[k])
+                }
+                return "\(out.count - 1)대 성공, 없는 폴더 1대만 실패"
+            }
+            check("fan-out cancel") {
+                let flag = AtomicFlag()
+                let engine = RelayEngine(source: src, sourceMethod: .scp, streams: 1, flag: flag)
+                let sub = "/tmp/moxa-fan-cancel-\(tag)"
+                for x in all { try sync { try await x.run { c in try c.mkdir(sub) } } }
+                let dests = zip(all, names).map { RelayDestination(client: $0, method: .scp, name: $1, directory: sub, conflict: .rename) }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 0.15) { flag.set() }
+                do {
+                    _ = try sendAll(engine, srcDir + "/" + fileName, dests)
+                    throw SSHError.sftp("취소되지 않음")
+                } catch SSHError.cancelled {}
+                for (k, x) in all.enumerated() {
+                    let left = try sync { try await x.run { c in try c.list(sub).map(\.name) } }
+                    guard left.isEmpty else { throw SSHError.sftp("\(names[k]) 남은 파일: \(left)") }
+                    try sync { try await x.run { c in try c.remove(sub) } }
+                }
+                return "모든 서버에 남은 파일 없음"
+            }
+        }
+
+        check("direct → relay fallback") {
+            let sub = dstDir + "/direct-fallback"
+            try sync { try await dst.run { c in try c.mkdir(sub) } }
+            let engine = RelayEngine(source: src, sourceMethod: .scp, streams: 1, flag: AtomicFlag())
+            // 보내는 서버에서 닿지 않는 주소 → 직접 보내기는 실패하고 중계로
+            let d = RelayDestination(client: dst, method: .scp, name: rb[0], directory: sub, conflict: .rename,
+                                     directAddress: "\(rb[3])@127.0.0.1:1")
+            let out = try sendAll(engine, srcDir + "/" + fileName, [d])
+            guard case .done(let path, let via) = out[0], via.hasPrefix("중계") else { throw SSHError.sftp("결과: \(out[0])") }
+            guard try fetch(path) == data else { throw SSHError.sftp("내용 불일치") }
+            guard let n = engine.notice, n.contains("직접 보내기가 안 되어") else { throw SSHError.sftp("알림 없음: \(engine.notice ?? "-")") }
+            let left = try sync { try await dst.run { c in try c.list(sub).map(\.name) } }
+            guard left == [fileName] else { throw SSHError.sftp("남은 것: \(left)") }
+            return n
+        }
+
+        if let address = env["MOXATERM_TEST_DIRECT"], !address.isEmpty {
+            check("direct file + folder") {
+                let sub = dstDir + "/direct"
+                try sync { try await dst.run { c in try c.mkdir(sub) } }
+                let engine = RelayEngine(source: src, sourceMethod: .scp, streams: 1, verify: true, flag: AtomicFlag())
+                let d = RelayDestination(client: dst, method: .scp, name: rb[0], directory: sub, conflict: .rename, directAddress: address)
+                let progress = ProgressBox()
+                let t0 = Date()
+                let out = try sendAll(engine, srcDir + "/" + fileName, [d], progress: progress)
+                let secs = Date().timeIntervalSince(t0)
+                guard case .done(let path, let via) = out[0], via == "직접" else { throw SSHError.sftp("결과: \(out[0]) — \(engine.notice ?? "")") }
+                guard try fetch(path) == data else { throw SSHError.sftp("내용 불일치") }
+                guard try perms(path) == "-rw-r-----" else { throw SSHError.sftp("권한 불일치") }
+                let out2 = try sendAll(engine, srcDir + "/폴더", [d])
+                guard case .done(let dir, "직접") = out2[0] else { throw SSHError.sftp("폴더: \(out2[0])") }
+                try checkLinks(dir, on: dst)
+                guard try perms(dir + "/하위/b.txt") == "-rw-------" else { throw SSHError.sftp("폴더 안 권한 불일치") }
+                // 같은 이름 → 이름 바꾸기
+                let out3 = try sendAll(engine, srcDir + "/" + fileName, [d])
+                guard case .done(let p3, "직접") = out3[0], p3.hasSuffix("원본 파일 (1).bin") else { throw SSHError.sftp("이름 바꾸기: \(out3[0])") }
+                let left = try sync { try await dst.run { c in try c.list(sub).map(\.name).sorted() } }
+                guard left == [fileName, "원본 파일 (1).bin", "폴더"].sorted() else { throw SSHError.sftp("남은 것: \(left)") }
+                return String(format: "%.0f MB/s, %@", Double(data.count) / 1_048_576 / secs, engine.notice ?? "")
+            }
+            check("direct cancel") {
+                let sub = dstDir + "/direct-cancel"
+                try sync { try await dst.run { c in try c.mkdir(sub) } }
+                let flag = AtomicFlag()
+                let engine = RelayEngine(source: src, sourceMethod: .scp, streams: 1, flag: flag)
+                let d = RelayDestination(client: dst, method: .scp, name: rb[0], directory: sub, conflict: .rename, directAddress: address)
+                // 큰 파일을 서버에서 만들어 보내다가 취소
+                let r = try sync { try await src.run { c in try c.exec("dd if=/dev/zero of=\(srcDir)/big.bin bs=1M count=1024 2>/dev/null", cancelled: { false }) } }
+                guard r.status == 0 else { throw SSHError.sftp("dd 실패") }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 0.6) { flag.set() }
+                do {
+                    _ = try sendAll(engine, srcDir + "/big.bin", [d])
+                    throw SSHError.sftp("취소되지 않음")
+                } catch SSHError.cancelled {}
+                Thread.sleep(forTimeInterval: 0.5)
+                let left = try sync { try await dst.run { c in try c.list(sub).map(\.name) } }
+                guard left.isEmpty else { throw SSHError.sftp("남은 것: \(left)") }
+                let ps = try sync { try await src.run { c in try c.exec("pgrep -u $(id -u) -x tar; pgrep -u $(id -u) -x ssh", cancelled: { false }, captureOutput: true) } }
+                let pids = String(decoding: ps.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard pids.isEmpty else { throw SSHError.sftp("보내는 서버에 tar/ssh 가 남음: \(pids)") }
+                return "남은 파일·프로세스 없음"
+            }
+        }
+
         check("relay cleanup") {
             try sync {
                 try await src.run { c in try c.remove(srcDir) }
                 try await dst.run { c in try c.remove(dstDir) }
+                for x in extras { try await x.run { c in try c.remove(dstDir) } }
             }
             return "removed"
         }
+        extras.forEach { $0.disconnect() }
+        src2.disconnect()
         src.disconnect(); dst.disconnect()
         log(failures == 0 ? "ALL PASS" : "FAILURES: \(failures)")
         exit(failures == 0 ? 0 : 1)

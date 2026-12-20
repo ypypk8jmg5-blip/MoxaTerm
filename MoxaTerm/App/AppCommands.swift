@@ -59,6 +59,11 @@ struct AppCommands: Commands {
                 .keyboardShortcut("2", modifiers: [.command, .option])
             Button("터널 보기") { show(.tunnels) }
                 .keyboardShortcut("3", modifiers: [.command, .option])
+            Button("선택한 파일을 다른 패널로 보내기…") {
+                show(.files)
+                workspace.sendSelectionTick += 1
+            }
+            .keyboardShortcut("t", modifiers: [.command, .option])
             Button("세션 검색") {
                 show(.sessions)
                 NotificationCenter.default.post(name: .moxaFocusSearch, object: nil)
@@ -163,6 +168,10 @@ struct ShortcutsHelpView: View {
                    ("⌘+ / ⌘- / ⌘0", "글자 크게 / 작게 / 기본")]),
         ("사이드바", [("⌘⌥1", "세션 목록"), ("⌘⌥2", "파일(SFTP)"), ("⌘⌥3", "터널"), ("⌘⌥F", "세션 검색"),
                      ("Return / 두 번 클릭", "선택한 세션에 접속"), ("⌘ 또는 ⇧ + 클릭", "여러 세션 선택 → 격자로 열기")]),
+        ("패널 → 패널 파일 보내기", [("⌘⌥T", "파일 창에서 고른 것을 다른 패널로 보내기"),
+                                ("파일 끌어 놓기", "다른 패널의 터미널이나 파일 창에 놓으면 보내기 확인"),
+                                ("우클릭 › 다른 패널로 보내기", "패널 하나, 또는 브로드캐스트 그룹 전체"),
+                                ("확인 창 Return / Esc", "보내기 / 취소")]),
     ]
 
     var body: some View {

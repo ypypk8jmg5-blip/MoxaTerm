@@ -33,6 +33,12 @@ final class WorkspaceRegistry {
 
     func activated(_ w: Workspace) { recent = w }
 
+    /// 모든 창에서 패널 찾기 (다른 창에서 끌어 온 파일의 원래 패널)
+    func pane(id: UUID) -> TerminalPane? {
+        for w in live { for t in w.tabs { if let p = t.panes.first(where: { $0.id == id }) { return p } } }
+        return nil
+    }
+
     /// 메뉴 명령의 대상: 포커스된 창 → 최근 창 → 아무 창
     var current: Workspace? {
         if let r = recent, !r.isClosed { return r }

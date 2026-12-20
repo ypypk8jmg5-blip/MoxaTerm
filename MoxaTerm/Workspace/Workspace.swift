@@ -42,7 +42,11 @@ final class Workspace: ObservableObject {
     /// ⌘L — 도구 막대가 좁아 입력칸이 숨겨져도 늘 쓸 수 있는 빠른 접속 창
     @Published var showQuickConnect = false
     @Published var showShortcuts = false
+    /// 메뉴 ‘선택한 파일을 다른 패널로 보내기’ (⌘⌥T) — 보이는 파일 창이 받아서 확인 창을 연다
+    @Published var sendSelectionTick = 0
     @Published var showSaveWorkspace = false
+    /// 다른 패널로 보내기 확인 창 (메뉴·끌어놓기·도구 단추에서 연다. 놓은 창에 뜬다)
+    @Published var sendRequest: SendRequest?
 
     let store: SessionStore
     let workspaces: WorkspaceStore
@@ -442,5 +446,22 @@ final class Workspace: ObservableObject {
         p.name = p.address
         open(p)
         return true
+    }
+}
+
+// MARK: - 패널 → 패널 보내기
+
+extension Workspace {
+    /// 끌어 온 원격 파일을 target 패널로 보내는 확인 창을 이 창에 연다. directory 가 없으면 받는 패널의 현재 폴더.
+    func requestSend(_ drags: [RemoteFileDrag], to target: TerminalPane, directory: String? = nil) {
+        guard let first = drags.first,
+              let source = WorkspaceRegistry.shared.pane(id: first.pane), source !== target,
+              let model = source.files, target.profile != nil, !target.isLocal else { return }
+        let files = drags.filter { $0.pane == first.pane }.map { d in
+            model.files.first { $0.path == d.path }
+                ?? RemoteFile(name: (d.path as NSString).lastPathComponent, path: d.path, isDirectory: d.isDirectory,
+                              isSymlink: false, size: 0, modified: nil, permissions: 0)
+        }
+        sendRequest = SendRequest(source: model, files: files, target: target, directory: directory)
     }
 }

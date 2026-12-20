@@ -28,5 +28,18 @@
 	<string>public.app-category.developer-tools</string>
 	<key>NSHumanReadableCopyright</key>
 	<string></string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>MoxaTerm 원격 파일</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.moxaterm.remote-file</string>
+		</dict>
+	</array>
 </dict>
 </plist>

@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// SSH 패널 하나에 딸린 SFTP 브라우저 상태
 @MainActor
@@ -16,7 +17,7 @@ final class FileBrowserModel: ObservableObject {
     @Published private(set) var editing: [RemoteEditSession] = []
 
     /// 목록용 연결과 전송용 연결을 나눠 큰 전송 중에도 폴더 이동이 막히지 않게 한다.
-    private let browseClient: SFTPClient
+    let browseClient: SFTPClient
     let transferClient: SFTPClient
     private var history: [String] = []
     private var started = false
@@ -168,7 +169,7 @@ final class FileBrowserModel: ObservableObject {
     // MARK: 전송
 
     /// 세션을 편집하면 패널의 profile 이 바뀐다. 전송 방식은 언제나 지금 값을 쓴다.
-    private var currentProfile: SessionProfile { pane?.profile ?? profile }
+    var currentProfile: SessionProfile { pane?.profile ?? profile }
 
     func upload(_ urls: [URL], into dir: String? = nil) {
         guard let transfers = pane?.workspace?.transfers else { return }
@@ -220,23 +221,73 @@ final class FileBrowserModel: ObservableObject {
         return "~"
     }
 
-    /// 선택한 파일·폴더를 다른 패널의 서버로 보낸다 (Mac 을 거쳐 중계)
-    func send(_ list: [RemoteFile], to target: TerminalPane, directory: String, overwrite: Bool) {
-        guard let transfers = pane?.workspace?.transfers, let dest = target.files, let destProfile = target.profile else { return }
-        let relay = TransferItem.RelayTarget(client: dest.transferClient, directory: directory, serverName: destProfile.displayName,
-                                             method: destProfile.transferMethod, overwrite: overwrite)
+    /// 두 세션이 같은 서버의 같은 계정인가 (그러면 서버 안에서 바로 복사한다)
+    static func sameServer(_ a: SessionProfile, _ b: SessionProfile) -> Bool {
+        let host = { (p: SessionProfile) in p.host.trimmingCharacters(in: .whitespaces).lowercased() }
+        return host(a) == host(b) && a.port == b.port && a.username == b.username && !a.host.isEmpty
+    }
+
+    /// 이 패널과 target 패널이 같은 서버·같은 계정인가
+    func isSameServer(as target: TerminalPane) -> Bool {
+        guard let other = target.profile else { return false }
+        return Self.sameServer(currentProfile, other)
+    }
+
+    /// 선택한 파일·폴더를 다른 패널(여러 개일 수 있음)의 서버로 보낸다.
+    /// 같은 서버면 서버 안 복사, 직접 보내기를 고르면 서버끼리, 나머지는 Mac 을 거쳐 중계한다.
+    /// 받는 패널이 여러 개면 원본을 한 번만 읽어 모두에게 동시에 쓴다. 전송 목록은 manager(보통 확인 창을 띄운 창) 에 들어간다.
+    func send(_ list: [RemoteFile], to targets: [TerminalPane], directory: String, conflict: ConflictPolicy,
+              direct: Bool = false, verify: Bool = false, parallel: Bool? = nil, via manager: TransferManager? = nil) {
+        guard let transfers = manager ?? pane?.workspace?.transfers else { return }
+        let ready = targets.filter { $0.files != nil && $0.profile != nil }
+        guard !ready.isEmpty else { return }
+        let relays = ready.map { t in
+            let p = t.profile!
+            return TransferItem.RelayTarget(client: t.files!.transferClient, directory: directory, serverName: p.displayName,
+                                            method: p.transferMethod, conflict: conflict, sameServer: isSameServer(as: t),
+                                            directAddress: direct ? Self.directAddress(for: p) : nil)
+        }
+        let useParallel = parallel ?? (currentProfile.transferMethod == .parallel || ready.contains { $0.profile?.transferMethod == .parallel })
+        let options = TransferItem.RelayOptions(streams: useParallel ? max(2, currentProfile.parallelStreams) : 1, verify: verify)
         for f in list {
             let item = TransferItem(relayFrom: f.path, client: transferClient, serverName: profile.displayName,
-                                    method: currentProfile.transferMethod, to: relay)
+                                    method: currentProfile.transferMethod, to: relays, options: options)
             // 받는 패널의 파일 창이 그 폴더를 보고 있으면 새로 고친다
-            item.onComplete = { [weak dest, weak item] in
-                guard let dest, let made = item?.resultPath else { return }
-                if (made as NSString).deletingLastPathComponent == dest.path { dest.refresh() }
+            // 받는 패널의 파일 창을 새로 고친다 (보고 있는 폴더에 새 항목이 생겼을 수 있음)
+            let views = ready.compactMap { $0.files }.map { WeakBox($0) }
+            item.onComplete = { [weak item] in
+                guard item?.resultPath != nil else { return }
+                views.forEach { $0.value?.refresh() }
             }
             transfers.enqueue(item)
         }
         let names = list.count == 1 ? "‘\(list[0].name)’" : "\(list.count)개 항목"
-        announce("\(names)을(를) \(destProfile.displayName)(으)로 보냅니다")
+        let whom = ready.count == 1 ? ready[0].displayName : "\(ready.count)개 패널"
+        announce("\(names)을(를) \(whom)(으)로 보냅니다")
+    }
+
+    /// 한 패널로 보내기 (예전 API)
+    func send(_ list: [RemoteFile], to target: TerminalPane, directory: String, conflict: ConflictPolicy, via manager: TransferManager? = nil) {
+        send(list, to: [target], directory: directory, conflict: conflict, via: manager)
+    }
+
+    // MARK: 서버끼리 직접 보낼 때의 주소
+
+    /// 보내는 서버에서 본 받는 서버의 주소. 고친 적이 있으면 그것, 없으면 세션의 user@host:port.
+    /// (Mac 에서는 127.0.0.1 로 붙는 서버도 다른 서버에서는 다른 주소일 수 있어 고칠 수 있게 한다)
+    static func directAddress(for p: SessionProfile) -> String {
+        if let saved = UserDefaults.standard.dictionary(forKey: "relayDirectAddress")?[p.id.uuidString] as? String, !saved.isEmpty {
+            return saved
+        }
+        return "\(p.username)@\(p.host)" + (p.port == 22 ? "" : ":\(p.port)")
+    }
+
+    static func setDirectAddress(_ address: String, for p: SessionProfile) {
+        var d = UserDefaults.standard.dictionary(forKey: "relayDirectAddress") ?? [:]
+        let t = address.trimmingCharacters(in: .whitespaces)
+        let plain = "\(p.username)@\(p.host)" + (p.port == 22 ? "" : ":\(p.port)")
+        if t.isEmpty || t == plain { d.removeValue(forKey: p.id.uuidString) } else { d[p.id.uuidString] = t }
+        UserDefaults.standard.set(d, forKey: "relayDirectAddress")
     }
 
     func downloadChoosingFolder(_ list: [RemoteFile]) {
@@ -270,10 +321,23 @@ final class FileBrowserModel: ObservableObject {
         return url
     }
 
-    /// Finder 로 끌어내기: 임시 폴더에 받아서 파일을 넘긴다 (전송 클라이언트를 이용해 블로킹)
-    nonisolated func provideFileForDrag(_ file: RemoteFile, client: SFTPClient) -> NSItemProvider {
+    /// 파일 목록에서 끌기: 다른 패널(같은 앱)에는 ‘어느 패널의 어느 경로’만, Finder 에는 받아 둔 파일을 넘긴다
+    func dragProvider(for file: RemoteFile) -> NSItemProvider {
         let provider = NSItemProvider()
         provider.suggestedName = file.name
+        RemoteFileDrag.current = pane?.id
+        if let id = pane?.id, let data = try? JSONEncoder().encode(RemoteFileDrag(pane: id, path: file.path, isDirectory: file.isDirectory)) {
+            provider.registerDataRepresentation(forTypeIdentifier: UTType.moxaRemoteFile.identifier, visibility: .ownProcess) { done in
+                done(data, nil)
+                return nil
+            }
+        }
+        if !file.isDirectory { Self.addFinderRepresentation(provider, file: file, client: transferClient) }
+        return provider
+    }
+
+    /// Finder 로 끌어내기: 임시 폴더에 받아서 파일을 넘긴다 (전송 클라이언트를 이용해 블로킹)
+    nonisolated private static func addFinderRepresentation(_ provider: NSItemProvider, file: RemoteFile, client: SFTPClient) {
         provider.registerFileRepresentation(forTypeIdentifier: "public.data", fileOptions: [], visibility: .all) { completion in
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -288,7 +352,6 @@ final class FileBrowserModel: ObservableObject {
             }
             return nil
         }
-        return provider
     }
 
     // MARK: 원격 편집
@@ -406,6 +469,11 @@ final class RemoteEditSession: ObservableObject, Identifiable {
 }
 
 /// ‘다른 패널로 보내기’ 메뉴의 한 줄
+final class WeakBox<T: AnyObject> {
+    weak var value: T?
+    init(_ v: T) { value = v }
+}
+
 struct SendTarget: Identifiable {
     let pane: TerminalPane
     /// 메뉴에서 묶어 보일 이름: ‘이 탭’, ‘탭 · 이름’, ‘다른 창 · 이름’
@@ -415,5 +483,69 @@ struct SendTarget: Identifiable {
     /// 예: test-02 — /home/user02
     @MainActor var label: String {
         "\(pane.displayName) — \(FileBrowserModel.defaultDirectory(for: pane))"
+    }
+}
+
+/// 파일 목록에서 끌어 온 항목 (같은 앱 안에서만 쓰는 끌기 자료)
+struct RemoteFileDrag: Codable, Hashable {
+    let pane: UUID
+    let path: String
+    let isDirectory: Bool
+
+    /// 지금(마지막으로) 끌기 시작한 패널. 놓을 곳 안내에 쓴다 (같은 패널에는 놓지 않음).
+    @MainActor static var current: UUID?
+
+    /// 놓인 항목들에서 원격 파일 끌기 자료를 꺼낸다 (끝나면 메인 스레드에서 completion)
+    static func load(_ providers: [NSItemProvider], completion: @escaping @MainActor ([RemoteFileDrag]) -> Void) {
+        let type = UTType.moxaRemoteFile.identifier
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var result: [RemoteFileDrag] = []
+        for p in providers where p.hasItemConformingToTypeIdentifier(type) {
+            group.enter()
+            p.loadDataRepresentation(forTypeIdentifier: type) { data, _ in
+                if let data, let d = try? JSONDecoder().decode(RemoteFileDrag.self, from: data) {
+                    lock.withLock { result.append(d) }
+                }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) {
+            let list = lock.withLock { result }
+            MainActor.assumeIsolated { completion(list) }
+        }
+    }
+
+    static func hasRemoteFiles(_ providers: [NSItemProvider]) -> Bool {
+        providers.contains { $0.hasItemConformingToTypeIdentifier(UTType.moxaRemoteFile.identifier) }
+    }
+}
+
+extension UTType {
+    /// MoxaTerm 파일 창에서 끈 원격 파일 (Info.plist 의 UTExportedTypeDeclarations)
+    static let moxaRemoteFile = UTType(exportedAs: "com.moxaterm.remote-file", conformingTo: .data)
+}
+
+/// 받는 폴더 미리 보기 (보내기 확인 창)
+enum DestinationCheck: Equatable {
+    case checking
+    case ready(directory: String, conflicts: [String])
+    case missing(String)
+    case failed(String)
+}
+
+extension FileBrowserModel {
+    /// target 패널의 서버에서 받을 폴더가 있는지, 같은 이름이 있는지 본다 (목록용 연결 사용)
+    static func checkDestination(_ target: TerminalPane, directory: String, names: [String]) async -> DestinationCheck {
+        guard let client = target.files?.browseClient else { return .failed("SSH 패널이 아닙니다") }
+        do {
+            return try await client.run { c in
+                let dir = try RelayEngine.resolve(directory, on: c)
+                guard c.exists(dir), SFTPClient.isDir(try c.stat(dir)) else { return .missing(dir) }
+                return .ready(directory: dir, conflicts: names.filter { c.lexists(RelayEngine.join(dir, $0)) })
+            }
+        } catch {
+            return .failed(error.localizedDescription)
+        }
     }
 }
