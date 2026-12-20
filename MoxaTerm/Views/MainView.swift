@@ -27,7 +27,8 @@ struct MainView: View {
                 Divider()
                 StatusBar()
             }
-            .sheet(item: Binding(get: { prompts.current }, set: { if $0 == nil { prompts.respond(nil) } })) { req in
+            // 비밀번호·서버 키 확인은 그 연결을 시작한 창에만 띄운다
+            .sheet(item: Binding(get: { promptForThisWindow }, set: { if $0 == nil, promptForThisWindow != nil { prompts.respond(nil) } })) { req in
                 PromptSheet(request: req)
             }
         }
@@ -43,7 +44,11 @@ struct MainView: View {
         .onChange(of: workspace.showSidebar) { _, show in columnVisibility = show ? .all : .detailOnly }
         .onChange(of: columnVisibility) { _, v in workspace.showSidebar = v != .detailOnly }
         .navigationTitle(workspace.focusedPane?.displayName ?? "MoxaTerm")
-        .task { RestoreOnLaunch.runOnce(workspace) }
+    }
+
+    private var promptForThisWindow: PromptCenter.Request? {
+        guard let r = prompts.current, WorkspaceRegistry.shared.promptHost(for: r.owner) == workspace.id else { return nil }
+        return r
     }
 }
 
@@ -338,7 +343,7 @@ struct SaveWorkspaceSheet: View {
     }
 }
 
-/// ‘시작할 때 마지막 작업 공간 다시 열기’ — 창이 처음 나타날 때 한 번만
+/// ‘시작할 때 마지막 작업 공간 다시 열기’ — 첫 창이 나타날 때 한 번만. 창이 여러 개였으면 창마다 연다.
 @MainActor
 enum RestoreOnLaunch {
     private static var done = false
@@ -346,7 +351,7 @@ enum RestoreOnLaunch {
         guard !done else { return }
         done = true
         guard AppSettings.shared.restoreLastWorkspace, workspace.paneCount == 0,
-              let last = workspace.workspaces.last, last.paneCount > 0 else { return }
-        workspace.restore(last)
+              workspace.workspaces.lastSession.contains(where: { $0.paneCount > 0 }) else { return }
+        workspace.restoreLastSession()
     }
 }

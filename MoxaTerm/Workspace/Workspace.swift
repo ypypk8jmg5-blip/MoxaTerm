@@ -26,9 +26,12 @@ enum OpenPlacement {
     case split(SplitAxis)
 }
 
-/// 창 하나의 전체 상태: 탭, 패널, 브로드캐스트
+/// 창 하나의 전체 상태: 탭, 패널, 브로드캐스트. 창마다 하나씩 있다.
 @MainActor
 final class Workspace: ObservableObject {
+    let id = UUID()
+    /// 창이 닫혀 정리가 끝남
+    private(set) var isClosed = false
     @Published var tabs: [TerminalTab] = []
     @Published var selectedTabID: UUID?
     @Published var sidebarMode: SidebarMode = .sessions
@@ -47,10 +50,11 @@ final class Workspace: ObservableObject {
     let transfers = TransferManager()
     private var cancellables: Set<AnyCancellable> = []
 
-    init(store: SessionStore, workspaces: WorkspaceStore) {
+    init(store: SessionStore, workspaces: WorkspaceStore, tunnels: TunnelManager, register: Bool = true) {
         self.store = store
         self.workspaces = workspaces
-        self.tunnels = TunnelManager()
+        self.tunnels = tunnels
+        if register { _ = WorkspaceRegistry.shared.register(self) } else { isClosed = true }
         // 글꼴 · 테마 변경을 모든 패널에 반영
         AppSettings.shared.objectWillChange
             .debounce(for: .milliseconds(50), scheduler: RunLoop.main)
@@ -145,9 +149,50 @@ final class Workspace: ObservableObject {
         announce("작업 공간 \(name) 저장됨, \(w.summary)")
     }
 
-    /// 종료할 때 부른다. 다음 실행에서 ‘마지막 작업 공간 다시 열기’에 쓴다.
-    func rememberLastWorkspace() {
-        workspaces.setLast(snapshot(name: "마지막 작업 공간"))
+    /// 저장해 둔 ‘마지막 작업 공간’을 연다. 창이 여러 개였으면 나머지는 새 창으로 연다.
+    func restoreLastSession() {
+        let list = workspaces.lastSession
+        guard let first = list.first else { return }
+        restore(first)
+        let rest = Array(list.dropFirst())
+        guard !rest.isEmpty, let open = WorkspaceRegistry.shared.openNewWindow else { return }
+        WorkspaceRegistry.shared.queueRestores(rest)
+        rest.forEach { _ in open() }
+    }
+
+    // MARK: - 창 닫기
+
+    /// 이 창에서 연결된 세션 수 (로컬 셸 제외)
+    var liveConnectionCount: Int { allPanes.filter { !$0.isLocal && $0.status == .connected }.count }
+
+    /// 창의 닫기 버튼 · 파일 › 닫기: 연결이나 전송이 있으면 묻는다
+    func confirmCloseWindow() -> Bool {
+        let live = liveConnectionCount
+        let active = transfers.activeCount
+        guard AppSettings.shared.confirmClose, live > 0 || active > 0 else { return true }
+        let alert = NSAlert()
+        alert.messageText = "이 창을 닫을까요?"
+        var lines: [String] = []
+        if live > 0 { lines.append("이 창의 연결된 세션 \(live)개가 끊어집니다.") }
+        if active > 0 { lines.append("진행 중인 파일 전송 \(active)건이 취소됩니다.") }
+        if WorkspaceRegistry.shared.live.count > 1 { lines.append("다른 창은 그대로 남습니다.") }
+        alert.informativeText = lines.joined(separator: "\n")
+        alert.addButton(withTitle: "닫기")
+        alert.addButton(withTitle: "취소")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// 창이 닫힐 때: 이 창의 연결·전송을 정리한다. 마지막 창이면 다음 실행용으로 화면을 기록해 둔다.
+    func shutdown() {
+        guard !isClosed else { return }
+        if WorkspaceRegistry.shared.live.count == 1 { WorkspaceRegistry.shared.rememberAll() }
+        isClosed = true
+        transfers.items.forEach { $0.cancel() }
+        for tab in tabs {
+            tab.panes.forEach { $0.disconnect(); $0.terminalView.removeFromSuperview() }
+        }
+        tabs.removeAll()
+        selectedTabID = nil
     }
 
     /// 저장한 배치대로 탭과 패널을 만들고 각 패널을 다시 연결한다

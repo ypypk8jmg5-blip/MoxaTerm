@@ -182,16 +182,14 @@ struct WorkspaceRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Button {
-                workspace.restore(profile)
-            } label: {
+            Button(action: open) {
                 HStack {
                     Image(systemName: isLast ? "clock.arrow.circlepath" : "rectangle.split.2x2")
                         .frame(width: 22)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title)
-                        Text("\(profile.summary) · \(profile.savedAt.formatted(.relative(presentation: .named)))")
+                        Text("\(summary) · \(profile.savedAt.formatted(.relative(presentation: .named)))")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -204,7 +202,7 @@ struct WorkspaceRow: View {
             .buttonStyle(.plain)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
             .help("이 배치와 연결을 다시 엽니다")
-            .accessibilityLabel("\(title) 열기, \(profile.summary)")
+            .accessibilityLabel("\(title) 열기, \(summary)")
             .contextMenu { menuItems }
             .accessibilityActions { menuItems }
         }
@@ -220,8 +218,15 @@ struct WorkspaceRow: View {
         }
     }
 
+    /// 마지막 작업 공간은 창이 여러 개였으면 창마다 다시 연다
+    private func open() {
+        if isLast { workspace.restoreLastSession() } else { workspace.restore(profile) }
+    }
+
+    private var summary: String { isLast ? workspaces.lastSummary : profile.summary }
+
     @ViewBuilder private var menuItems: some View {
-        Button("열기") { workspace.restore(profile) }
+        Button("열기", action: open)
         if !isLast {
             Button("이름 바꾸기…") { newName = profile.name; renaming = true }
             Button("삭제…", role: .destructive) { confirmDelete = true }

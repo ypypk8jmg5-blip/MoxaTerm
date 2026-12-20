@@ -34,6 +34,8 @@ struct TabSnapshot: Codable, Hashable {
 final class WorkspaceStore: ObservableObject {
     @Published private(set) var saved: [WorkspaceProfile] = []
     @Published private(set) var last: WorkspaceProfile?
+    /// 종료 직전 창마다의 화면 (창이 하나면 [last])
+    @Published private(set) var lastSession: [WorkspaceProfile] = []
 
     private let url = AppPaths.support.appendingPathComponent("workspaces.json")
     private let legacyURL = AppPaths.support.appendingPathComponent("layouts.json")
@@ -42,6 +44,7 @@ final class WorkspaceStore: ObservableObject {
         var version = 1
         var saved: [WorkspaceProfile]
         var last: WorkspaceProfile?
+        var lastSession: [WorkspaceProfile]?
     }
 
     init() {
@@ -68,6 +71,7 @@ final class WorkspaceStore: ObservableObject {
             let file = try Self.decoder.decode(FileFormat.self, from: data)
             saved = file.saved
             last = file.last
+            lastSession = file.lastSession ?? (file.last.map { [$0] } ?? [])
         } catch {
             // 다음 저장이 덮어쓰기 전에 원본을 남겨 둔다
             let backup = url.deletingLastPathComponent()
@@ -89,7 +93,7 @@ final class WorkspaceStore: ObservableObject {
     }
 
     private func save() {
-        guard let data = try? Self.encoder.encode(FileFormat(saved: saved, last: last)) else { return }
+        guard let data = try? Self.encoder.encode(FileFormat(saved: saved, last: last, lastSession: lastSession)) else { return }
         try? data.write(to: url, options: .atomic)
     }
 
@@ -119,8 +123,15 @@ final class WorkspaceStore: ObservableObject {
         save()
     }
 
-    func setLast(_ w: WorkspaceProfile?) {
-        last = w
+    func setLastSession(_ list: [WorkspaceProfile]) {
+        lastSession = list
+        last = list.first
         save()
+    }
+
+    /// 마지막 작업 공간 요약: ‘창 2개 · 패널 7개’
+    var lastSummary: String {
+        let panes = lastSession.reduce(0) { $0 + $1.paneCount }
+        return lastSession.count > 1 ? "창 \(lastSession.count)개 · 패널 \(panes)개" : (last?.summary ?? "")
     }
 }

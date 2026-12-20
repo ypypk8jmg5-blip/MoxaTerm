@@ -200,7 +200,7 @@ final class TerminalPane: NSObject, ObservableObject, Identifiable {
         let requireTouchID = AppSettings.shared.requireTouchID
         let conn = SSHShellConnection(
             config: profile.connectConfig,
-            interaction: PromptCenter.interaction(for: profile.id, persist: !profile.isTemporary),
+            interaction: PromptCenter.interaction(for: profile.id, persist: !profile.isTemporary, owner: workspace?.id),
             cols: cols, rows: rows, keepAlive: AppSettings.shared.keepAliveSeconds)
         conn.onData = { [weak self] data in self?.handleIncoming(data) }
         conn.onState = { [weak self] state in self?.handleSSHState(state) }

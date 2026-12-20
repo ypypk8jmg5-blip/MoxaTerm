@@ -12,6 +12,8 @@ final class PromptCenter: ObservableObject {
             case hostKey(HostKeyInfo, changed: Bool)
         }
         let id = UUID()
+        /// 이 요청을 띄울 창 (연결을 시작한 창). 없거나 닫혔으면 첫 창에 띄운다.
+        var owner: UUID?
         let title: String
         let message: String
         let kind: Kind
@@ -47,12 +49,12 @@ final class PromptCenter: ObservableObject {
     }
 
     /// 백그라운드 스레드 전용: 응답이 올 때까지 기다린다.
-    nonisolated static func ask(title: String, message: String, kind: Request.Kind) -> Response? {
+    nonisolated static func ask(title: String, message: String, kind: Request.Kind, owner: UUID?) -> Response? {
         precondition(!Thread.isMainThread, "메인 스레드에서 호출하면 멈춥니다")
         let sem = DispatchSemaphore(value: 0)
         var result: Response?
         DispatchQueue.main.async {
-            PromptCenter.shared.enqueue(Request(title: title, message: message, kind: kind) { r in
+            PromptCenter.shared.enqueue(Request(owner: owner, title: title, message: message, kind: kind) { r in
                 result = r
                 sem.signal()
             })
@@ -62,7 +64,7 @@ final class PromptCenter: ObservableObject {
     }
 
     /// 프로필 하나에 대한 SSHInteraction (Keychain 연동 포함)
-    nonisolated static func interaction(for profileID: UUID, persist: Bool) -> SSHInteraction {
+    nonisolated static func interaction(for profileID: UUID, persist: Bool, owner: UUID? = nil) -> SSHInteraction {
         SSHInteraction(
             confirmHostKey: { info, changed in
                 let msg: String
@@ -87,12 +89,12 @@ final class PromptCenter: ObservableObject {
                     """
                 }
                 let r = ask(title: changed ? "서버 키가 바뀌었습니다" : "새 서버 키 확인", message: msg,
-                            kind: .hostKey(info, changed: changed))
+                            kind: .hostKey(info, changed: changed), owner: owner)
                 if case .accepted = r { return true }
                 return false
             },
             askSecret: { title, message, echo, offerSave in
-                let r = ask(title: title, message: message, kind: .secret(echo: echo, offerSave: offerSave && persist))
+                let r = ask(title: title, message: message, kind: .secret(echo: echo, offerSave: offerSave && persist), owner: owner)
                 if case .text(let t, let save) = r { return (t, save) }
                 return nil
             },

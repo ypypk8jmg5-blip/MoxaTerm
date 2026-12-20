@@ -2,10 +2,19 @@ import SwiftUI
 
 /// 메뉴 막대 명령. 모든 기능을 메뉴에서도 찾을 수 있게 하고, 단축키를 메뉴에 표시한다.
 struct AppCommands: Commands {
-    let workspace: Workspace
+    /// 창이 하나도 없을 때(앱 시작 직후 메뉴를 만들 때) 대신 쓰는 빈 작업 공간
+    let fallback: Workspace
+    @FocusedObject private var focused: Workspace?
+    @Environment(\.openWindow) private var openWindow
+
+    /// 메뉴 명령은 지금 앞에 있는 창에 적용한다
+    private var workspace: Workspace { focused ?? WorkspaceRegistry.shared.current ?? fallback }
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
+            Button("새 창") { openWindow(id: "main") }
+                .keyboardShortcut("n", modifiers: .command)
+            Divider()
             Button("빠른 접속…") { workspace.showQuickConnect = true }
                 .keyboardShortcut("l", modifiers: .command)
             Button("새 세션…") { workspace.newSession() }
@@ -142,7 +151,7 @@ struct ShortcutsHelpView: View {
     @State private var height = SessionEditor.sheetHeight
 
     static let sections: [(String, [(String, String)])] = [
-        ("접속", [("⌘L", "빠른 접속 창 열기"), ("⌘⇧N", "새 세션 만들기"), ("⌘T", "로컬 터미널 탭"),
+        ("접속", [("⌘N", "새 창 (창마다 접속창 10개)"), ("⌘L", "빠른 접속 창 열기"), ("⌘⇧N", "새 세션 만들기"), ("⌘T", "로컬 터미널 탭"),
                   ("⌘R", "다시 연결 (끊긴 패널에서 Enter 도 됨)"), ("⌘W", "패널 닫기"), ("⌘⇧W", "탭 닫기")]),
         ("화면 분할 (Terminator)", [("⌘D", "오른쪽으로 분할"), ("⌘⇧D", "아래로 분할"), ("⌘⇧↩", "패널 최대화 / 복원"),
                                    ("⌘⌥E", "크기 균등하게"), ("⌘⌥ ←→↑↓", "옆 패널로 이동"), ("⌘1…9", "탭 바로 가기"),
@@ -193,8 +202,8 @@ struct WorkspaceOpenMenu: View {
 
     var body: some View {
         Menu("작업 공간 열기") {
-            if let last = store.last {
-                Button("마지막 작업 공간 (\(last.summary))") { workspace.restore(last) }
+            if store.last != nil {
+                Button("마지막 작업 공간 (\(store.lastSummary))") { workspace.restoreLastSession() }
                 if !store.saved.isEmpty { Divider() }
             }
             ForEach(store.saved) { w in

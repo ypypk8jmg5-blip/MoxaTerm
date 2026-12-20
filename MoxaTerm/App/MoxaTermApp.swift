@@ -1,15 +1,14 @@
 import SwiftUI
 
-/// 앱 전체에서 하나만 있는 모델들
+/// 앱 전체에서 하나만 있는 모델들. 창(Workspace)은 창마다 따로 만든다.
 @MainActor
 final class AppModel: ObservableObject {
     let store = SessionStore()
     let workspaces = WorkspaceStore()
-    let workspace: Workspace
-
-    init() {
-        workspace = Workspace(store: store, workspaces: workspaces)
-    }
+    /// 포트 포워딩은 창과 상관없이 앱 전체에서 하나로 관리한다 (같은 로컬 포트를 두 창이 열지 않게)
+    let tunnels = TunnelManager()
+    /// 창이 없을 때 메뉴 명령이 가리킬 빈 작업 공간 (목록에 넣지 않음)
+    lazy var fallback = Workspace(store: store, workspaces: workspaces, tunnels: tunnels, register: false)
 }
 
 @main
@@ -23,17 +22,11 @@ struct MoxaTermApp: App {
     }
 
     var body: some Scene {
-        Window("MoxaTerm", id: "main") {
-            MainView()
-                .environmentObject(model.workspace)
-                .environmentObject(model.store)
-                .environmentObject(model.workspaces)
-                .environmentObject(model.workspace.transfers)
-                .environmentObject(model.workspace.tunnels)
-                .frame(minWidth: 900, minHeight: 560)
-                .onAppear { appDelegate.workspace = model.workspace }
+        // 창을 여러 개 띄울 수 있다 (⌘N). 창마다 탭·분할·파일 패널이 따로 있다.
+        WindowGroup("MoxaTerm", id: "main") {
+            WindowRoot(model: model)
         }
-        .commands { AppCommands(workspace: model.workspace) }
+        .commands { AppCommands(fallback: model.fallback) }
 
         Settings {
             SettingsView()
@@ -41,15 +34,55 @@ struct MoxaTermApp: App {
     }
 }
 
+/// 창 하나의 뿌리: 이 창만의 Workspace 를 만든다
+struct WindowRoot: View {
+    let model: AppModel
+    @StateObject private var workspace: Workspace
+    @Environment(\.openWindow) private var openWindow
+
+    init(model: AppModel) {
+        self.model = model
+        _workspace = StateObject(wrappedValue: Workspace(store: model.store, workspaces: model.workspaces, tunnels: model.tunnels))
+    }
+
+    var body: some View {
+        MainView()
+            .environmentObject(workspace)
+            .environmentObject(model.store)
+            .environmentObject(model.workspaces)
+            .environmentObject(workspace.transfers)
+            .environmentObject(model.tunnels)
+            .focusedSceneObject(workspace)
+            .background(WindowAccessor(workspace: workspace))
+            .frame(minWidth: 900, minHeight: 560)
+            .onAppear {
+                let registry = WorkspaceRegistry.shared
+                registry.openNewWindow = { openWindow(id: "main") }
+                if let pending = registry.takePendingRestore() {
+                    workspace.restore(pending)
+                } else {
+                    RestoreOnLaunch.runOnce(workspace)
+                }
+            }
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    weak var workspace: Workspace?
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     /// 다음 실행 때 그대로 다시 열 수 있도록 종료 직전 화면을 기록한다
     @MainActor
     func applicationWillTerminate(_ notification: Notification) {
-        workspace?.rememberLastWorkspace()
+        WorkspaceRegistry.shared.prepareForTermination()
+    }
+
+    /// Dock 아이콘 오른쪽 클릭 › 새 창
+    @MainActor
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu()
+        menu.addItem(ClosureMenuItem(title: "새 창") { WorkspaceRegistry.shared.openNewWindow?() })
+        return menu
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -76,14 +109,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let ws = workspace, AppSettings.shared.confirmClose else { return .terminateNow }
-        let live = ws.allPanes.filter { !$0.isLocal && $0.status == .connected }.count
-        let transfers = ws.transfers.activeCount
+        let reply = terminateReply()
+        if reply == .terminateNow { WorkspaceRegistry.shared.prepareForTermination() }
+        return reply
+    }
+
+    @MainActor
+    private func terminateReply() -> NSApplication.TerminateReply {
+        guard AppSettings.shared.confirmClose else { return .terminateNow }
+        let windows = WorkspaceRegistry.shared.live
+        let live = windows.reduce(0) { $0 + $1.liveConnectionCount }
+        let transfers = windows.reduce(0) { $0 + $1.transfers.activeCount }
         guard live > 0 || transfers > 0 else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = "MoxaTerm 을 종료할까요?"
         var lines: [String] = []
-        if live > 0 { lines.append("연결된 세션 \(live)개가 끊어집니다.") }
+        if live > 0 { lines.append(windows.count > 1 ? "창 \(windows.count)개의 연결된 세션 \(live)개가 끊어집니다." : "연결된 세션 \(live)개가 끊어집니다.") }
         if transfers > 0 { lines.append("진행 중인 파일 전송 \(transfers)건이 취소됩니다.") }
         alert.informativeText = lines.joined(separator: "\n")
         alert.addButton(withTitle: "종료")

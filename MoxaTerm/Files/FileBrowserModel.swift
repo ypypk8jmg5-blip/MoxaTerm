@@ -25,7 +25,7 @@ final class FileBrowserModel: ObservableObject {
         self.pane = pane
         self.profile = profile
         self.followTerminal = profile.followTerminalFolder
-        let interaction = PromptCenter.interaction(for: profile.id, persist: !profile.isTemporary)
+        let interaction = PromptCenter.interaction(for: profile.id, persist: !profile.isTemporary, owner: pane.workspace?.id)
         browseClient = SFTPClient(config: profile.connectConfig, interaction: interaction, label: "browse")
         transferClient = SFTPClient(config: profile.connectConfig, interaction: interaction, label: "transfer")
     }
