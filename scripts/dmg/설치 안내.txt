@@ -1,0 +1,16 @@
+MoxaTerm 설치 안내
+==================
+
+요구 사항: macOS 14 (Sonoma) 이상, Apple 실리콘·Intel 모두 지원
+
+1. 설치: 이 창의 MoxaTerm 아이콘을 옆의 ‘응용 프로그램’ 폴더로 끌어 놓습니다.
+2. 실행: 응용 프로그램 폴더에서 MoxaTerm 을 엽니다.
+   처음 한 번 “인터넷에서 다운로드한 앱입니다” 확인이 나오면 ‘열기’를 누릅니다.
+3. 새 버전: MoxaTerm 을 종료하고 새 앱을 덮어씁니다. 세션·설정은 그대로 남습니다.
+
+데이터 위치
+  세션·작업 공간·스크립트: ~/Library/Application Support/MoxaTerm/
+  비밀번호·암호 문구:      macOS 키체인
+  로그:                    ~/Library/Logs/MoxaTerm/
+
+MobaXterm 을 쓰던 분은 시작 화면 › ‘MobaXterm 가져오기’ 로 세션을 옮길 수 있습니다.

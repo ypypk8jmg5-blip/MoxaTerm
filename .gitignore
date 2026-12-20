@@ -15,3 +15,6 @@ Vendor/CLibSSH2.xcframework/
 
 # 테스트 서버 계정 (scripts/test-servers.sh 가 만든다)
 testenv/.secrets/
+
+# 배포 패키지 (scripts/release.sh)
+dist/
