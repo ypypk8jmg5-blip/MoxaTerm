@@ -105,6 +105,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: NSMenu.didAddItemNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { Self.freeCommandW() }
         }
+        // 강제 종료된 뒤에는 macOS 가 ‘열린 창 0개’ 상태를 복원해 창 없이 켜질 수 있다: 그러면 직접 연다
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            MainActor.assumeIsolated {
+                guard WorkspaceRegistry.shared.live.isEmpty else { return }
+                FinderService.pressNewWindowMenu()
+            }
+        }
     }
 
     /// ⌘W 는 Terminator 처럼 ‘패널 닫기’로 쓴다. 시스템의 ‘닫기’(창 전체 닫기)에도 ⌘W 가 붙어 있어

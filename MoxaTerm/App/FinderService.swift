@@ -62,7 +62,7 @@ final class FinderService: NSObject {
     }
 
     /// 파일 › 새 창 (AppCommands) 을 누른다 — 아직 창이 하나도 없어 openWindow 를 쓸 수 없을 때
-    private static func pressNewWindowMenu() {
+    static func pressNewWindowMenu() {
         for top in NSApp.mainMenu?.items ?? [] {
             guard let menu = top.submenu,
                   let i = menu.items.firstIndex(where: { $0.title == "새 창" && $0.isEnabled }) else { continue }
