@@ -160,7 +160,7 @@ struct SessionListView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(scale > 1 ? .regular : .small)
-                .help(selection.count > 1 ? "선택한 세션을 한 탭에 격자로 엽니다 (최대 \(AppSettings.maxPanes)개)" : "선택한 세션에 접속 (Return)")
+                .help(selection.count > 1 ? "선택한 세션을 격자로 엽니다 (탭마다 최대 \(AppSettings.maxPanes)개, 넘으면 탭을 나눔)" : "선택한 세션에 접속 (Return)")
             }
         }
         .buttonStyle(.borderless)
@@ -189,7 +189,7 @@ struct SessionListView: View {
                 NSPasteboard.general.setString("ssh " + (p.port == 22 ? "" : "-p \(p.port) ") + (p.username.isEmpty ? p.host : "\(p.username)@\(p.host)"), forType: .string)
             }
         } else if list.count > 1 {
-            Button("\(list.count)개를 한 탭에 격자로 열기") { workspace.openGrid(list) }
+            Button(list.count > AppSettings.maxPanes ? "\(list.count)개를 격자로 열기 (탭 \((list.count + AppSettings.maxPanes - 1) / AppSettings.maxPanes)개)" : "\(list.count)개를 한 탭에 격자로 열기") { workspace.openGrid(list) }
             Button("\(list.count)개를 각각 새 탭으로 열기") { list.forEach { workspace.open($0) } }
         }
         if !list.isEmpty {
@@ -290,7 +290,9 @@ struct FolderDisclosure: View {
             .accessibilityLabel("폴더 \((path as NSString).lastPathComponent), 세션 \(count)개")
             .contextMenu {
                 let list = store.sessions(inFolder: path, recursive: true)
-                Button("폴더 전체를 한 탭에 격자로 열기 (\(min(list.count, AppSettings.maxPanes))개)") {
+                Button(list.count > AppSettings.maxPanes
+                       ? "폴더 전체를 격자로 열기 (\(list.count)개, 탭 \((list.count + AppSettings.maxPanes - 1) / AppSettings.maxPanes)개)"
+                       : "폴더 전체를 한 탭에 격자로 열기 (\(list.count)개)") {
                     workspace.openGrid(list, title: (path as NSString).lastPathComponent)
                 }
                 .disabled(list.isEmpty)

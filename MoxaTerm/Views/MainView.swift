@@ -254,9 +254,9 @@ struct StatusBar: View {
                 Label("브로드캐스트: \(tab.broadcast.label)", systemImage: "dot.radiowaves.left.and.right")
                     .foregroundStyle(.orange)
             }
-            Label("접속창 \(workspace.paneCount)/\(AppSettings.maxPanes)", systemImage: "square.grid.2x2")
-                .foregroundStyle(workspace.paneCount >= AppSettings.maxPanes ? Color.red : Color.secondary)
-                .help("동시에 열 수 있는 접속창은 최대 \(AppSettings.maxPanes)개입니다")
+            if let tab = workspace.selectedTab {
+                TabPaneCount(tab: tab, windowTotal: workspace.paneCount)
+            }
         }
         .font(.system(size: 11 * scale))
         .padding(.horizontal, 10)
@@ -265,6 +265,20 @@ struct StatusBar: View {
         // .combine 뒤에 라벨을 붙이면 내용이 가려져 ‘상태 표시줄’만 읽힌다. 묶음 이름만 주고 내용은 각각 읽게 한다.
         .accessibilityElement(children: .contain)
         .accessibilityLabel("상태 표시줄")
+    }
+}
+
+/// 지금 탭의 접속창 수 / 한도 (한도는 탭마다 10개)
+struct TabPaneCount: View {
+    @ObservedObject var tab: TerminalTab
+    let windowTotal: Int
+
+    var body: some View {
+        let n = tab.panes.count
+        Label("이 탭 접속창 \(n)/\(AppSettings.maxPanes)", systemImage: "square.grid.2x2")
+            .foregroundStyle(n >= AppSettings.maxPanes ? Color.red : Color.secondary)
+            .help("한 탭에 열 수 있는 접속창은 최대 \(AppSettings.maxPanes)개입니다. 더 필요하면 새 탭(⌘T)에 여세요. (이 창 전체 \(windowTotal)개)")
+            .accessibilityLabel("이 탭 접속창 \(n)개, 최대 \(AppSettings.maxPanes)개. 이 창 전체 \(windowTotal)개")
     }
 }
 

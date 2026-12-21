@@ -35,7 +35,7 @@ private struct GeneralSettings: View {
                 }
             }
             Stepper("연결 유지 신호: \(s.keepAliveSeconds)초마다", value: $s.keepAliveSeconds, in: 10...300, step: 10)
-            LabeledContent("동시 접속창", value: "최대 \(AppSettings.maxPanes)개")
+            LabeledContent("탭마다 접속창", value: "최대 \(AppSettings.maxPanes)개")
         }
         .formStyle(.grouped)
     }

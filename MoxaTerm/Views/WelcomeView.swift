@@ -108,7 +108,7 @@ struct WelcomeView: View {
                     Tip(keys: "⌘⌥A", text: "이 탭의 모든 패널에 같은 명령 입력 (브로드캐스트)")
                     Tip(keys: "⌘⇧↩", text: "지금 패널만 크게 보기 / 되돌리기")
                     Tip(keys: "⌘/", text: "모든 단축키 보기")
-                    Text("접속창은 최대 \(AppSettings.maxPanes)개까지 동시에 열 수 있습니다.")
+                    Text("한 탭에는 접속창을 최대 \(AppSettings.maxPanes)개까지 열 수 있습니다. 탭 수에는 제한이 없습니다.")
                         .font(.callout).foregroundStyle(.secondary).padding(.top, 4)
                 }
             }

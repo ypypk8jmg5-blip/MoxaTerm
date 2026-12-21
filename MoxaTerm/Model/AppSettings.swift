@@ -6,7 +6,7 @@ import SwiftUI
 @MainActor
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
-    /// 동시에 열 수 있는 접속창(터미널 패널) 수
+    /// 한 탭에 열 수 있는 접속창(패널) 수. 탭과 창 수에는 제한이 없다.
     static let maxPanes = 10
 
     private let d = UserDefaults.standard

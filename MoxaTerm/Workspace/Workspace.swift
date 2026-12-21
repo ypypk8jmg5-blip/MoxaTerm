@@ -72,21 +72,23 @@ final class Workspace: ObservableObject {
     var focusedPane: TerminalPane? { selectedTab?.focusedPane }
     var allPanes: [TerminalPane] { tabs.flatMap(\.panes) }
     var paneCount: Int { allPanes.count }
-    var remainingSlots: Int { AppSettings.maxPanes - paneCount }
 
     // MARK: - 열기
 
-    /// 접속창 한도(10개)를 넘으면 알리고 false
-    private func ensureCapacity(_ needed: Int = 1) -> Bool {
-        if paneCount + needed <= AppSettings.maxPanes { return true }
+    /// 분할로 패널을 더 넣을 자리
+    private enum SplitRoom { case fits, newTab, cancel }
+
+    /// 접속창 한도는 탭마다 10개다. 탭이 꽉 찼으면 새 탭에 열지 묻는다. (새 탭에는 언제나 열 수 있다)
+    private func roomToSplit(_ tab: TerminalTab) -> SplitRoom {
+        let count = tab.panes.count
+        if count < AppSettings.maxPanes { return .fits }
         let alert = NSAlert()
-        alert.messageText = "접속창은 최대 \(AppSettings.maxPanes)개까지 열 수 있습니다"
-        alert.informativeText = needed > 1
-            ? "지금 \(paneCount)개가 열려 있어 \(needed)개를 더 열 수 없습니다. 사용하지 않는 패널을 닫은 뒤 다시 시도하세요. (남은 자리: \(max(0, remainingSlots))개)"
-            : "지금 \(paneCount)개가 열려 있습니다. 사용하지 않는 패널을 닫은 뒤 다시 시도하세요."
+        alert.messageText = "한 탭에는 접속창을 최대 \(AppSettings.maxPanes)개까지 열 수 있습니다"
+        alert.informativeText = "이 탭에는 이미 \(count)개가 열려 있습니다. 새 탭에 열거나, 사용하지 않는 패널을 닫은 뒤 다시 나누세요."
         alert.alertStyle = .informational
-        alert.runModal()
-        return false
+        alert.addButton(withTitle: "새 탭에 열기")
+        alert.addButton(withTitle: "취소")
+        return alert.runModal() == .alertFirstButtonReturn ? .newTab : .cancel
     }
 
     private func makePane(_ profile: SessionProfile?) -> TerminalPane {
@@ -97,44 +99,53 @@ final class Workspace: ObservableObject {
 
     @discardableResult
     func open(_ profile: SessionProfile?, placement: OpenPlacement = .newTab) -> TerminalPane? {
-        guard ensureCapacity() else { return nil }
-        let pane = makePane(profile)
-        switch placement {
-        case .newTab:
-            addTab(TerminalTab(root: SplitNode(pane: pane)))
-        case .split(let axis):
-            if let tab = selectedTab, let focused = tab.focusedPane {
-                tab.split(focused, axis: axis, with: pane)
-            } else {
-                addTab(TerminalTab(root: SplitNode(pane: pane)))
+        var target: (TerminalTab, TerminalPane)?
+        if case .split = placement, let tab = selectedTab, let focused = tab.focusedPane {
+            switch roomToSplit(tab) {
+            case .fits: target = (tab, focused)
+            case .newTab: target = nil
+            case .cancel: return nil
             }
+        }
+        let pane = makePane(profile)
+        if case .split(let axis) = placement, let (tab, focused) = target {
+            tab.split(focused, axis: axis, with: pane)
+        } else {
+            addTab(TerminalTab(root: SplitNode(pane: pane)))
         }
         focus(pane)
         objectWillChange.send()
         return pane
     }
 
-    /// 여러 세션을 한 탭에 격자로 연다 (Terminator 레이아웃 / MobaXterm 폴더 열기)
+    /// 여러 세션을 한 탭에 격자로 연다 (Terminator 레이아웃 / MobaXterm 폴더 열기).
+    /// 한 탭에는 접속창이 10개까지라 그보다 많으면 10개씩 탭을 나눠 연다.
     func openGrid(_ profiles: [SessionProfile?], title: String? = nil) {
         guard !profiles.isEmpty else { return }
-        var list = profiles
-        if paneCount + list.count > AppSettings.maxPanes {
-            let room = remainingSlots
-            guard room > 0 else { _ = ensureCapacity(list.count); return }
+        let size = AppSettings.maxPanes
+        let chunks = stride(from: 0, to: profiles.count, by: size).map { Array(profiles[$0..<min($0 + size, profiles.count)]) }
+        if chunks.count > 1 {
             let alert = NSAlert()
-            alert.messageText = "\(list.count)개 중 \(room)개만 열 수 있습니다"
-            alert.informativeText = "접속창은 최대 \(AppSettings.maxPanes)개입니다. 앞에서부터 \(room)개를 열까요?"
-            alert.addButton(withTitle: "\(room)개 열기")
+            alert.messageText = "세션 \(profiles.count)개를 탭 \(chunks.count)개에 나눠 열까요?"
+            alert.informativeText = "한 탭에는 접속창을 최대 \(size)개까지 열 수 있어, \(size)개씩 격자로 나눠 엽니다."
+            alert.addButton(withTitle: "탭 \(chunks.count)개로 열기")
             alert.addButton(withTitle: "취소")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
-            list = Array(list.prefix(room))
         }
-        let panes = list.map(makePane)
-        let tab = TerminalTab(root: TerminalTab.grid(panes))
-        tab.customTitle = title
-        addTab(tab)
-        if let first = panes.first { focus(first) }
-        announce("\(panes.count)개 패널을 격자로 열었습니다")
+        var firstPane: TerminalPane?
+        var firstTab: TerminalTab?
+        for (i, chunk) in chunks.enumerated() {
+            let panes = chunk.map(makePane)
+            let tab = TerminalTab(root: TerminalTab.grid(panes))
+            tab.customTitle = chunks.count > 1 ? "\(title ?? "격자") \(i + 1)/\(chunks.count)" : title
+            addTab(tab)
+            if firstPane == nil { firstPane = panes.first; firstTab = tab }
+        }
+        // 나눠 열었으면 첫 탭을 보여 준다
+        if let firstTab { selectTab(firstTab) }
+        if let firstPane { focus(firstPane) }
+        announce(chunks.count > 1 ? "\(profiles.count)개 패널을 탭 \(chunks.count)개에 격자로 열었습니다"
+                                  : "\(profiles.count)개 패널을 격자로 열었습니다")
     }
 
     // MARK: - 작업 공간 프로필 (화면 배치 + 연결 저장 / 복원)
@@ -205,24 +216,19 @@ final class Workspace: ObservableObject {
         guard needed > 0 else { return }
         var replace = false
         if paneCount > 0 {
-            let fits = paneCount + needed <= AppSettings.maxPanes
             let alert = NSAlert()
             alert.messageText = "‘\(w.name)’ 작업 공간을 열까요? (\(w.summary))"
-            alert.informativeText = fits
-                ? "지금 열린 접속창 \(paneCount)개 옆에 추가로 열거나, 지금 창을 모두 닫고 열 수 있습니다."
-                : "지금 열린 접속창 \(paneCount)개와 합치면 최대 \(AppSettings.maxPanes)개를 넘습니다. 지금 창을 모두 닫고 열어야 합니다."
-            if fits { alert.addButton(withTitle: "추가로 열기") }
-            alert.addButton(withTitle: "지금 창을 닫고 열기")
+            alert.informativeText = "지금 열린 탭 \(tabs.count)개 옆에 탭으로 추가하거나, 지금 탭을 모두 닫고 열 수 있습니다."
+            alert.addButton(withTitle: "추가로 열기")
+            alert.addButton(withTitle: "지금 탭을 닫고 열기")
             alert.addButton(withTitle: "취소")
-            let r = alert.runModal()
-            switch (fits, r) {
-            case (true, .alertFirstButtonReturn): replace = false
-            case (true, .alertSecondButtonReturn), (false, .alertFirstButtonReturn): replace = true
+            switch alert.runModal() {
+            case .alertFirstButtonReturn: replace = false
+            case .alertSecondButtonReturn: replace = true
             default: return
             }
         }
         if replace { closeAllNow() }
-        guard paneCount + needed <= AppSettings.maxPanes else { _ = ensureCapacity(needed); return }
 
         func build(_ n: LayoutNode) -> SplitNode {
             switch n {
@@ -282,11 +288,16 @@ final class Workspace: ObservableObject {
             open(nil)
             return
         }
-        guard ensureCapacity() else { return }
         // Terminator 처럼 같은 종류의 터미널을 하나 더 연다 (SSH 면 같은 서버에 새 연결)
+        let room = roomToSplit(tab)
+        guard room != .cancel else { return }
         let newPane = makePane(pane.profile)
         newPane.group = pane.group
-        tab.split(pane, axis: axis, with: newPane)
+        if room == .newTab {
+            addTab(TerminalTab(root: SplitNode(pane: newPane)))
+        } else {
+            tab.split(pane, axis: axis, with: newPane)
+        }
         focus(newPane)
         objectWillChange.send()
     }
