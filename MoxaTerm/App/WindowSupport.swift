@@ -3,7 +3,7 @@ import SwiftUI
 
 /// 열려 있는 창(작업 공간)들. 창마다 탭·패널·파일 패널이 따로 있고, 세션 목록·스크립트·터널은 함께 쓴다.
 @MainActor
-final class WorkspaceRegistry {
+final class WorkspaceRegistry: ObservableObject {
     static let shared = WorkspaceRegistry()
 
     private final class Weak { weak var value: Workspace?; init(_ v: Workspace) { value = v } }
@@ -28,8 +28,35 @@ final class WorkspaceRegistry {
         entries.append(Weak(w))
         if recent == nil { recent = w }
         defer { nextNumber += 1 }
+        windowsChanged()
         return nextNumber
     }
+
+    /// 창이 열리거나 닫힘 — 열린 창 목록과 창 제목을 다시 그린다
+    func windowsChanged() {
+        // 뷰를 그리는 도중(StateObject 생성)에 불릴 수 있으므로 다음 차례로 미룬다
+        DispatchQueue.main.async { self.objectWillChange.send() }
+    }
+
+    /// 탭 찾기 (열린 창 목록에서 고른 항목)
+    func tab(id: UUID) -> (Workspace, TerminalTab)? {
+        for w in live { if let t = w.tabs.first(where: { $0.id == id }) { return (w, t) } }
+        return nil
+    }
+
+    /// 패널이 있는 창을 앞으로 가져와 그 패널에 키보드를 준다
+    func reveal(_ pane: TerminalPane) {
+        guard let w = pane.workspace, !w.isClosed else { return }
+        w.focus(pane)
+        w.bringToFront()
+    }
+
+    // MARK: 탭을 새 창으로
+
+    /// 새 창이 나타나면 넘겨받을 탭 (탭을 새 창으로 옮기기)
+    private var pendingTabs: [TerminalTab] = []
+    func queueTab(_ tab: TerminalTab) { pendingTabs.append(tab) }
+    func takePendingTab() -> TerminalTab? { pendingTabs.isEmpty ? nil : pendingTabs.removeFirst() }
 
     func activated(_ w: Workspace) { recent = w }
 
@@ -128,6 +155,9 @@ struct WindowAccessor: NSViewRepresentable {
             guard let window else { return }
             // macOS 의 창 되살리기는 끈다: 창 수와 내용은 ‘마지막 작업 공간’이 정한다 (둘이 겹치면 빈 창이 생긴다)
             window.isRestorable = false
+            // 창 자체를 macOS 탭으로 묶지 않는다: 탭은 창 안의 MoxaTerm 탭 하나로만 관리한다
+            window.tabbingMode = .disallowed
+            workspace.window = window
             install(on: window)
             observers.forEach(NotificationCenter.default.removeObserver)
             observers = [

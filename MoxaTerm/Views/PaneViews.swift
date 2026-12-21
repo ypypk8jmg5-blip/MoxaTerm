@@ -270,6 +270,7 @@ struct PaneHeader: View {
                 Button("아래로 분할 (⌘⇧D)") { workspace.split(pane, axis: .vertical) }
                 if tab.panes.count > 1 {
                     Button(tab.zoomedPaneID == pane.id ? "원래 크기로 (⌘⇧↩)" : "패널 최대화 (⌘⇧↩)") { workspace.toggleZoom(pane) }
+                    Button("새 탭으로 떼기 (⌘⌥B)") { workspace.breakOutPane(pane) }
                 }
                 Divider()
                 Picker("브로드캐스트 그룹", selection: Binding(get: { pane.group }, set: { pane.group = $0; workspace.objectWillChange.send() })) {
@@ -495,13 +496,24 @@ struct TabButton: View {
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(selected ? Color.accentColor.opacity(0.6) : .clear))
         .onHover { hovering = $0 }
         .onTapGesture { workspace.selectTab(tab) }
-        .help(index < 9 ? "⌘\(index + 1)" : tab.title)
+        .contextMenu {
+            Button("이름 바꾸기…") { workspace.renamingTab = tab }
+            Divider()
+            Button("새 창으로 옮기기") { workspace.moveTabToNewWindow(tab) }
+                .disabled(workspace.tabs.count < 2)
+            MoveTabMenu(workspace: workspace, tab: tab)
+            Divider()
+            Button("탭 닫기") { workspace.closeTab(tab) }
+        }
+        .help(index < 9 ? "⌘\(index + 1) · 우클릭: 이름 바꾸기, 다른 창으로 옮기기" : tab.title)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("탭 \(index + 1): \(tab.title)")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { workspace.selectTab(tab) }
         // 묶인 요소 안의 닫기 버튼은 VoiceOver 로 따로 누를 수 없으므로 동작으로 제공한다
         .accessibilityAction(named: "탭 닫기") { workspace.closeTab(tab) }
+        .accessibilityAction(named: "이름 바꾸기") { workspace.renamingTab = tab }
+        .accessibilityAction(named: "새 창으로 옮기기") { workspace.moveTabToNewWindow(tab) }
         .accessibilityValue(tab.panes.count > 1 ? "패널 \(tab.panes.count)개" : "")
     }
 }

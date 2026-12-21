@@ -3,13 +3,14 @@ import Combine
 import SwiftUI
 
 enum SidebarMode: String, CaseIterable, Identifiable {
-    case sessions, files, tunnels
+    case sessions, files, tunnels, windows
     var id: String { rawValue }
     var label: String {
         switch self {
         case .sessions: return "세션"
         case .files: return "파일"
         case .tunnels: return "터널"
+        case .windows: return "열린 창"
         }
     }
     var symbol: String {
@@ -17,6 +18,7 @@ enum SidebarMode: String, CaseIterable, Identifiable {
         case .sessions: return "server.rack"
         case .files: return "folder"
         case .tunnels: return "point.3.connected.trianglepath.dotted"
+        case .windows: return "macwindow.on.rectangle"
         }
     }
 }
@@ -30,6 +32,10 @@ enum OpenPlacement {
 @MainActor
 final class Workspace: ObservableObject {
     let id = UUID()
+    /// 창 번호 (창 1, 창 2 …). 열린 창 목록과 창 제목에 쓴다.
+    private(set) var number = 0
+    /// 이 작업 공간이 그려진 창 (앞으로 가져오기·닫기에 쓴다)
+    weak var window: NSWindow?
     /// 창이 닫혀 정리가 끝남
     private(set) var isClosed = false
     @Published var tabs: [TerminalTab] = []
@@ -47,6 +53,8 @@ final class Workspace: ObservableObject {
     @Published var showSaveWorkspace = false
     /// 다른 패널로 보내기 확인 창 (메뉴·끌어놓기·도구 단추에서 연다. 놓은 창에 뜬다)
     @Published var sendRequest: SendRequest?
+    /// 탭 이름 바꾸기 창
+    @Published var renamingTab: TerminalTab?
 
     let store: SessionStore
     let workspaces: WorkspaceStore
@@ -58,7 +66,7 @@ final class Workspace: ObservableObject {
         self.store = store
         self.workspaces = workspaces
         self.tunnels = tunnels
-        if register { _ = WorkspaceRegistry.shared.register(self) } else { isClosed = true }
+        if register { number = WorkspaceRegistry.shared.register(self) } else { isClosed = true }
         // 글꼴 · 테마 변경을 모든 패널에 반영
         AppSettings.shared.objectWillChange
             .debounce(for: .milliseconds(50), scheduler: RunLoop.main)
@@ -72,6 +80,7 @@ final class Workspace: ObservableObject {
     var focusedPane: TerminalPane? { selectedTab?.focusedPane }
     var allPanes: [TerminalPane] { tabs.flatMap(\.panes) }
     var paneCount: Int { allPanes.count }
+    var displayName: String { "창 \(number)" }
 
     // MARK: - 열기
 
@@ -202,6 +211,7 @@ final class Workspace: ObservableObject {
         guard !isClosed else { return }
         if WorkspaceRegistry.shared.live.count == 1 { WorkspaceRegistry.shared.rememberAll() }
         isClosed = true
+        WorkspaceRegistry.shared.windowsChanged()
         transfers.items.forEach { $0.cancel() }
         for tab in tabs {
             tab.panes.forEach { $0.disconnect(); $0.terminalView.removeFromSuperview() }
@@ -277,7 +287,7 @@ final class Workspace: ObservableObject {
         objectWillChange.send()
     }
 
-    private func addTab(_ tab: TerminalTab) {
+    fileprivate func addTab(_ tab: TerminalTab) {
         tab.panes.forEach { $0.workspace = self }
         tabs.append(tab)
         selectedTabID = tab.id
@@ -353,7 +363,7 @@ final class Workspace: ObservableObject {
         closeTabNow(tab)
     }
 
-    private func closeTabNow(_ tab: TerminalTab) {
+    fileprivate func closeTabNow(_ tab: TerminalTab) {
         let idx = tabs.firstIndex { $0.id == tab.id } ?? 0
         tabs.removeAll { $0.id == tab.id }
         if selectedTabID == tab.id {
@@ -474,5 +484,108 @@ extension Workspace {
                               isSymlink: false, size: 0, modified: nil, permissions: 0)
         }
         sendRequest = SendRequest(source: model, files: files, target: target, directory: directory)
+    }
+}
+
+// MARK: - 창 관리 (탭을 다른 창으로 옮기기 · 창 합치기)
+
+extension Workspace {
+    /// 이 창을 앞으로 가져온다 (최소화돼 있으면 되살린다)
+    func bringToFront() {
+        guard let window else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
+    /// 다른 창에서 온 탭을 받는다. 연결과 스크롤백은 그대로다.
+    fileprivate func adoptTab(_ tab: TerminalTab, select: Bool = true) {
+        let previous = selectedTabID
+        addTab(tab)
+        if !select { selectedTabID = previous ?? tab.id }
+        if select, let p = tab.focusedPane { focus(p) }
+        objectWillChange.send()
+    }
+
+    /// 탭을 다른 창으로 옮긴다. 연결과 스크롤백은 그대로다.
+    @discardableResult
+    func moveTab(_ tab: TerminalTab, to target: Workspace, reveal: Bool = true) -> Bool {
+        guard target !== self, !target.isClosed, tabs.contains(where: { $0.id == tab.id }) else { return false }
+        // 접속창 한도는 탭마다라서 탭을 통째로 옮기는 데는 제한이 없다
+        closeTabNow(tab)
+        target.adoptTab(tab)
+        if reveal { target.bringToFront() }
+        announce("‘\(tab.title)’ 탭을 \(target.displayName)로 옮겼습니다")
+        closeIfEmptied()
+        return true
+    }
+
+    /// 탭을 떼어 새 창으로 옮긴다 (탭이 하나뿐인 창에서는 할 일이 없다)
+    func moveTabToNewWindow(_ tab: TerminalTab? = nil) {
+        guard let tab = tab ?? selectedTab, tabs.contains(where: { $0.id == tab.id }) else { return }
+        guard tabs.count > 1 else {
+            NSSound.beep()
+            announce("탭이 하나뿐이라 이미 혼자 있는 창입니다")
+            return
+        }
+        guard let open = WorkspaceRegistry.shared.openNewWindow else { return }
+        closeTabNow(tab)
+        WorkspaceRegistry.shared.queueTab(tab)
+        open()
+    }
+
+    /// 새 창이 나타나면서 넘겨받은 탭 (moveTabToNewWindow)
+    func adoptPendingTab(_ tab: TerminalTab) {
+        adoptTab(tab)
+        announce("‘\(tab.title)’ 탭을 새 창 \(displayName)로 옮겼습니다")
+    }
+
+    /// 분할된 패널 하나를 떼어 이 창의 새 탭으로 만든다
+    func breakOutPane(_ pane: TerminalPane? = nil) {
+        guard let pane = pane ?? focusedPane, let tab = tab(of: pane), tab.panes.count > 1 else {
+            NSSound.beep()
+            announce("분할된 패널만 새 탭으로 뗄 수 있습니다")
+            return
+        }
+        _ = tab.remove(pane)
+        addTab(TerminalTab(root: SplitNode(pane: pane)))
+        focus(pane)
+        objectWillChange.send()
+        announce("\(pane.displayName) 패널을 새 탭으로 뗐습니다")
+    }
+
+    /// 다른 창들의 탭을 모두 이 창으로 가져온다 (접속창 한도는 탭마다라서 모두 들어온다).
+    func mergeWindows(_ sources: [Workspace]? = nil) {
+        let others = (sources ?? WorkspaceRegistry.shared.live).filter { $0 !== self && !$0.isClosed }
+        guard !others.isEmpty else {
+            NSSound.beep()
+            announce("합칠 다른 창이 없습니다")
+            return
+        }
+        var moved = 0
+        var kept: [Workspace] = []
+        for w in others {
+            for tab in w.tabs {
+                w.closeTabNow(tab)
+                adoptTab(tab, select: false)
+                moved += 1
+            }
+            if !w.closeIfEmptied() { kept.append(w) }
+        }
+        bringToFront()
+        var message = moved > 0 ? "탭 \(moved)개를 \(displayName)로 합쳤습니다" : "옮긴 탭이 없습니다"
+        if !kept.isEmpty {
+            message += ". 파일 전송 중인 창 \(kept.count)개는 전송이 끝날 때까지 남겨 둡니다"
+        }
+        announce(message)
+    }
+
+    /// 다른 창으로 탭을 다 내보내 빈 창이 되었으면 닫는다. 파일 전송이 진행 중이면 그대로 둔다. 닫았으면 true.
+    @discardableResult
+    fileprivate func closeIfEmptied() -> Bool {
+        guard tabs.isEmpty, transfers.activeCount == 0, let window,
+              WorkspaceRegistry.shared.live.count > 1 else { return false }
+        window.close()
+        return true
     }
 }

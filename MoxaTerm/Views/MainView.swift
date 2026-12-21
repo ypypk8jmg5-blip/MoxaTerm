@@ -6,6 +6,8 @@ struct MainView: View {
     @EnvironmentObject var store: SessionStore
     @ObservedObject var prompts = PromptCenter.shared
     @ObservedObject var settings = AppSettings.shared
+    /// 창이 열리고 닫힐 때만 바뀐다 (창이 여럿이면 제목 아래에 창 번호를 보여 준다)
+    @ObservedObject var registry = WorkspaceRegistry.shared
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     var body: some View {
@@ -40,11 +42,14 @@ struct MainView: View {
         .sheet(isPresented: $workspace.showSaveWorkspace) { SaveWorkspaceSheet() }
         .sheet(isPresented: $workspace.showQuickConnect) { QuickConnectSheet() }
         .sheet(item: $workspace.sendRequest) { req in SendToPaneSheet(request: req, transfers: workspace.transfers) }
+        .sheet(item: $workspace.renamingTab) { tab in RenameTabSheet(tab: tab) }
         .controlSize(settings.largeUI ? .large : .regular)
         .environment(\.uiScale, settings.largeUI ? 1.35 : 1)
         .onChange(of: workspace.showSidebar) { _, show in columnVisibility = show ? .all : .detailOnly }
         .onChange(of: columnVisibility) { _, v in workspace.showSidebar = v != .detailOnly }
         .navigationTitle(workspace.focusedPane?.displayName ?? "MoxaTerm")
+        .navigationSubtitle(registry.live.count > 1
+            ? workspace.displayName + (workspace.tabs.isEmpty ? "" : " · 탭 \(workspace.tabs.count)개") : "")
     }
 
     private var promptForThisWindow: PromptCenter.Request? {

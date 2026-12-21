@@ -119,8 +119,10 @@ final class TerminalTab: ObservableObject, Identifiable {
     var focusedPane: TerminalPane? { panes.first { $0.id == focusedPaneID } ?? panes.first }
     var zoomedPane: TerminalPane? { panes.first { $0.id == zoomedPaneID } }
 
-    var title: String {
-        if let customTitle { return customTitle }
+    var title: String { customTitle ?? automaticTitle }
+
+    /// 이름을 따로 정하지 않았을 때의 탭 이름 (포커스된 패널 이름)
+    var automaticTitle: String {
         let list = panes
         guard let f = focusedPane else { return "빈 탭" }
         return list.count == 1 ? f.displayName : "\(f.displayName) 외 \(list.count - 1)"

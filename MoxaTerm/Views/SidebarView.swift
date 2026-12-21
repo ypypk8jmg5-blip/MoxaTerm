@@ -14,13 +14,14 @@ struct SidebarView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .padding(8)
-            .help("세션 ⌘⌥1 · 파일 ⌘⌥2 · 터널 ⌘⌥3")
+            .help("세션 ⌘⌥1 · 파일 ⌘⌥2 · 터널 ⌘⌥3 · 열린 창 ⌘⌥4")
             .accessibilityLabel("사이드바 보기 선택")
 
             switch workspace.sidebarMode {
             case .sessions: SessionListView()
             case .files: FilePanelContainer()
             case .tunnels: TunnelListView()
+            case .windows: OpenWindowsView()
             }
         }
     }

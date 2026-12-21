@@ -58,7 +58,9 @@ struct WindowRoot: View {
             .onAppear {
                 let registry = WorkspaceRegistry.shared
                 registry.openNewWindow = { openWindow(id: "main") }
-                if let pending = registry.takePendingRestore() {
+                if let tab = registry.takePendingTab() {
+                    workspace.adoptPendingTab(tab)
+                } else if let pending = registry.takePendingRestore() {
                     workspace.restore(pending)
                 } else {
                     RestoreOnLaunch.runOnce(workspace)
@@ -83,6 +85,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.addItem(ClosureMenuItem(title: "새 창") { WorkspaceRegistry.shared.openNewWindow?() })
         return menu
+    }
+
+    /// 창들을 macOS 탭으로 합치는 시스템 기능(윈도우 › 모든 윈도우 병합)은 끈다.
+    /// MoxaTerm 은 창 안에 자체 탭이 있어 두 겹의 탭이 생기기 때문이다. 대신 윈도우 › 모든 창을 이 창으로 합치기.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSWindow.allowsAutomaticWindowTabbing = false
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

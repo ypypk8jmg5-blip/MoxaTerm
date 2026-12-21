@@ -366,6 +366,9 @@ final class TerminalPane: NSObject, ObservableObject, Identifiable {
         item("오른쪽으로 분할") { [weak self] in self.map { $0.workspace?.split($0, axis: .horizontal) } }
         item("아래로 분할") { [weak self] in self.map { $0.workspace?.split($0, axis: .vertical) } }
         item("패널 최대화/복원") { [weak self] in self.map { $0.workspace?.toggleZoom($0) } }
+        if (workspace?.tab(of: self)?.panes.count ?? 0) > 1 {
+            item("새 탭으로 떼기") { [weak self] in self.map { $0.workspace?.breakOutPane($0) } }
+        }
         menu.addItem(.separator())
         let groupMenu = NSMenu()
         for g in [nil] + (0..<BroadcastGroup.count).map(Optional.some) {

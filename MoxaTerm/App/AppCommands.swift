@@ -73,6 +73,8 @@ struct AppCommands: Commands {
                 NotificationCenter.default.post(name: .moxaFocusSearch, object: nil)
             }
             .keyboardShortcut("f", modifiers: [.command, .option])
+            Button("열린 창 목록 보기") { show(.windows) }
+                .keyboardShortcut("4", modifiers: [.command, .option])
             Divider()
             Button("글자 크게") { AppSettings.shared.zoom(1) }
                 .keyboardShortcut("+", modifiers: .command)
@@ -111,6 +113,10 @@ struct AppCommands: Commands {
                 Button("탭 \(i)") { workspace.selectTab(index: i - 1) }
                     .keyboardShortcut(KeyEquivalent(Character("\(i)")), modifiers: .command)
             }
+            Button("탭 이름 바꾸기…") { workspace.renamingTab = workspace.selectedTab }
+                .keyboardShortcut("i", modifiers: [.command, .shift])
+            Button("패널을 새 탭으로 떼기") { workspace.breakOutPane() }
+                .keyboardShortcut("b", modifiers: [.command, .option])
             Divider()
             Button("작업 공간 저장…") { workspace.showSaveWorkspace = true }
                 .keyboardShortcut("s", modifiers: [.command, .option])
@@ -130,6 +136,17 @@ struct AppCommands: Commands {
                 Button("선택한 패널: \(BroadcastGroup.name(g))") { setGroup(g) }
                     .keyboardShortcut(KeyEquivalent(Character("\(g + 1)")), modifiers: [.command, .control])
             }
+        }
+
+        // 윈도우 메뉴: 창 여러 개를 한 창으로 모으거나 탭을 다른 창으로 옮긴다
+        CommandGroup(before: .windowArrangement) {
+            Button("모든 창을 이 창으로 합치기") { workspace.mergeWindows() }
+                .keyboardShortcut("m", modifiers: [.command, .control])
+            Button("탭을 새 창으로 옮기기") { workspace.moveTabToNewWindow() }
+                .keyboardShortcut("n", modifiers: [.command, .option])
+            MoveTabMenu(workspace: workspace, tab: nil)
+            Button("열린 창 목록 보기") { show(.windows) }
+            Divider()
         }
 
         CommandGroup(replacing: .help) {
@@ -169,6 +186,9 @@ struct ShortcutsHelpView: View {
                                    ("⌘⌥E", "크기 균등하게"), ("⌘⌥ ←→↑↓", "옆 패널로 이동"), ("⌘1…9", "탭 바로 가기"),
                                    ("⌘⇧[ / ⌘⇧]", "이전 / 다음 탭"), ("⌘⌥S", "작업 공간 저장 (탭·분할·연결)"),
                                    ("제목 막대 끌기", "다른 패널과 위치 바꾸기")]),
+        ("창 관리", [("⌘⌥4", "열린 창 목록 (모든 창의 탭·패널)"), ("⌃⌘M", "모든 창을 이 창으로 합치기"),
+                    ("⌘⌥N", "지금 탭을 새 창으로 옮기기"), ("탭 우클릭", "다른 창으로 옮기기 · 이름 바꾸기"),
+                    ("⌘⇧I", "탭 이름 바꾸기"), ("⌘⌥B", "분할된 패널을 새 탭으로 떼기"), ("⌘`", "다음 창으로")]),
         ("브로드캐스트 (여러 서버에 같은 입력)", [("⌘⌥A", "이 탭의 모든 패널"), ("⌘⌥G", "같은 그룹에만"), ("⌘⌥O", "끄기"),
                                      ("⌃⌘1…6", "선택한 패널을 그룹 1~6 으로"), ("⌃⌘0", "그룹 해제")]),
         ("터미널", [("드래그", "선택하면 바로 복사"), ("우클릭", "붙여넣기 (⌃+클릭은 메뉴)"), ("⌘F", "찾기"), ("⌘K", "화면 지우기"),
@@ -229,6 +249,71 @@ struct WorkspaceOpenMenu: View {
                 Text("저장된 작업 공간이 없습니다")
             }
         }
+    }
+}
+
+/// ‘탭을 다른 창으로 옮기기’ 하위 메뉴 — 창이 열리고 닫힐 때마다 목록이 바뀐다
+struct MoveTabMenu: View {
+    @ObservedObject var registry = WorkspaceRegistry.shared
+    let workspace: Workspace
+    /// nil 이면 지금 선택된 탭
+    let tab: TerminalTab?
+
+    var body: some View {
+        let others = registry.live.filter { $0 !== workspace }
+        Menu("탭을 다른 창으로 옮기기") {
+            if let tab = tab ?? workspace.selectedTab {
+                ForEach(others, id: \.id) { w in
+                    Button("\(w.displayName) — 탭 \(w.tabs.count)개") { workspace.moveTab(tab, to: w) }
+                }
+                if others.isEmpty { Text("다른 창이 없습니다 (⌘N 으로 새 창)") }
+                Divider()
+                Button("새 창으로") { workspace.moveTabToNewWindow(tab) }
+                    .disabled(workspace.tabs.count < 2)
+            } else {
+                Text("옮길 탭이 없습니다")
+            }
+        }
+        .disabled(tab == nil && workspace.selectedTab == nil)
+    }
+}
+
+/// 탭 이름 바꾸기. 비워 두면 패널 이름을 따라간다.
+struct RenameTabSheet: View {
+    @ObservedObject var tab: TerminalTab
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("탭 이름 바꾸기").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            TextField("탭 이름", text: $name, prompt: Text(tab.automaticTitle))
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .onSubmit(save)
+                .accessibilityLabel("탭 이름")
+            Text("비워 두면 패널 이름(‘\(tab.automaticTitle)’)을 따라갑니다. 작업 공간을 저장하면 이름도 함께 저장됩니다.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("기본 이름으로") { tab.customTitle = nil; dismiss() }
+                    .disabled(tab.customTitle == nil)
+                Spacer()
+                Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("바꾸기", action: save).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+        .onAppear { name = tab.customTitle ?? ""; focused = true }
+    }
+
+    private func save() {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        tab.customTitle = n.isEmpty ? nil : n
+        announce("탭 이름: \(tab.title)")
+        dismiss()
     }
 }
 
