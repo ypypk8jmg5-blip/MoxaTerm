@@ -40,7 +40,7 @@ struct DirectoryHistoryView: View {
                         }
                     }
                 }
-                .frame(height: min(CGFloat(tab.directoryHistory.count) * 38, 340))
+                .frame(height: min(listHeight, 340))
                 .accessibilityLabel("이동한 폴더 목록")
             }
 
@@ -59,6 +59,13 @@ struct DirectoryHistoryView: View {
         }
         .padding(14)
         .frame(width: 440)
+        // 반투명 팝오버는 어두운 터미널 위에서 검은 글자가 묻힌다: 불투명하게
+        .presentationBackground(Color(nsColor: .windowBackgroundColor))
+    }
+
+    /// 다른 서버의 폴더는 ‘… 의 폴더’ 줄이 하나 더 있어 키가 크다
+    private var listHeight: CGFloat {
+        tab.directoryHistory.reduce(0) { $0 + ($1.origin == pane.origin ? 38 : 53) }
     }
 
     @ViewBuilder private var emptyState: some View {
