@@ -77,6 +77,12 @@ MobaXterm 스타일의 macOS용 SSH / SFTP 클라이언트. Linux Terminator 의
 **포트 포워딩 (사이드바 ‘터널’)**
 - 세션마다 `localhost:로컬포트 → 원격호스트:포트` 규칙, 스위치로 켜고 끄기
 
+**X11 포워딩 (서버 프로그램의 창을 이 Mac 에)**
+- 세션 편집 › X11 포워딩을 켜고 접속하면, 서버에서 실행한 `xclock`, `gedit` 같은 프로그램의 창이 Mac 에 뜸. 빠른 접속에서는 `ssh -Y user@host`, `~/.ssh/config` 가져오기는 `ForwardX11 yes` 를 읽음
+- Mac 에 [XQuartz](https://www.xquartz.org) 가 필요 (꺼져 있으면 창을 띄울 때 자동으로 켬). 서버에는 `xauth` 와 `sshd_config` 의 `X11Forwarding yes` 가 필요하고, 없으면 터미널에 이유를 알림
+- **믿을 수 있는 서버에서만 켜기**: `ssh -Y` 와 같은 신뢰 모드라 서버 프로그램이 XQuartz 의 다른 창과 키 입력을 볼 수 있음. `-X` 로 써도 같은 모드로 접속함
+- XQuartz 의 인증 쿠키는 서버로 보내지 않고 연결마다 만든 임시 값만 줌. 터미널을 닫거나 `exit` 하면 그 연결의 창도 닫힘
+
 **접근성**
 - 시작 화면의 큰 버튼, 모든 아이콘 버튼에 이름·툴팁, 모든 기능을 메뉴 막대에서도 찾을 수 있음
 - 단축키 모음(⌘/), 큰 컨트롤 모드, 고대비 테마
@@ -135,6 +141,13 @@ MOXATERM_TEST_STREAMS=4 MOXATERM_TEST_FORWARD_PORT=22 \
   build/Build/Products/Debug/MoxaTerm.app/Contents/MacOS/MoxaTerm --selftest <host> <port> <user> -
 ```
 
+X11 포워딩까지 보려면 서버에서 실행할 명령과 출력에 있어야 할 글자를 줍니다 (서버에 `xdpyinfo` 필요).
+
+```bash
+MOXATERM_TEST_X11='xdpyinfo | grep dimensions' MOXATERM_TEST_X11_EXPECT='pixels' \
+  build/Build/Products/Debug/MoxaTerm.app/Contents/MacOS/MoxaTerm --selftest <host> <port> <user> <개인키경로>
+```
+
 측정 예 (M1 Pro, 1GB 무작위 파일, 같은 Mac 의 sshd — 네트워크 제약 없음):
 
 | 방식 | 올리기 | 내려받기 |
@@ -187,7 +200,7 @@ build/Build/Products/Debug/MoxaTerm.app/Contents/MacOS/MoxaTerm --seed-sessions 
 ```
 MoxaTerm/
   App/        앱 진입점, 메뉴 명령, 자동 점검
-  SSH/        libssh2 래퍼: 세션·인증·서버 키, 셸 채널, SFTP, 포트 포워딩
+  SSH/        libssh2 래퍼: 세션·인증·서버 키, 셸 채널, SFTP, 포트 포워딩, X11 포워딩
   Model/      세션 저장소, 키체인, 가져오기, 설정·테마, 비밀번호 입력 창
   Workspace/  탭 · 분할 트리 · 패널(터미널) · 브로드캐스트
   Files/      SFTP 브라우저, 전송 대기열, 원격 편집
@@ -199,7 +212,7 @@ scripts/      의존성 빌드, 배포
 
 ## 아직 없는 것
 
-- Jump host(ProxyJump), 원격(-R)·동적(-D) 포워딩, X11 포워딩, 시리얼 연결
+- Jump host(ProxyJump), 원격(-R)·동적(-D) 포워딩, 시리얼 연결
 - 자동 업데이트(Sparkle)
 
 ## 만든 사람 · 라이선스

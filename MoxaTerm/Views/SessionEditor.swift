@@ -134,6 +134,8 @@ struct SessionEditor: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
+                X11Section(enabled: $profile.x11Forwarding)
+
                 Section("메모") {
                     TextField("메모", text: $profile.note, axis: .vertical)
                         .lineLimit(2...4)
@@ -229,6 +231,44 @@ struct PortField: View {
             }))
         .accessibilityValue(port == 0 ? "비어 있음" : String(port))
         .help("1–65535 사이의 숫자")
+    }
+}
+
+/// 세션 편집 창의 ‘X11 포워딩’: 켜고 끄기 + XQuartz 설치 여부
+struct X11Section: View {
+    @Binding var enabled: Bool
+    @Environment(\.openURL) private var openURL
+    @State private var installed = X11Display.xquartzURL != nil
+
+    var body: some View {
+        Section {
+            Toggle("서버 프로그램의 창을 이 Mac 에 띄우기", isOn: $enabled)
+                .accessibilityHint("X11 포워딩을 켭니다. ssh 의 -Y 옵션과 같습니다")
+                .help("서버에서 xclock, gedit 같은 그래픽 프로그램을 실행하면 창이 이 Mac 에 뜹니다 (ssh -Y)")
+            if enabled {
+                if installed {
+                    Label("XQuartz 가 설치되어 있습니다. 창을 띄울 때 자동으로 켭니다.", systemImage: "checkmark.circle")
+                        .foregroundStyle(.secondary)
+                } else {
+                    HStack {
+                        Label("창을 그려 줄 XQuartz 가 이 Mac 에 없습니다.", systemImage: "exclamationmark.triangle")
+                        Spacer()
+                        Button("내려받기 페이지 열기") { openURL(X11Display.downloadPage) }
+                            .accessibilityHint("브라우저에서 xquartz.org 를 엽니다")
+                    }
+                }
+            }
+        } header: {
+            Text("X11 포워딩 (ssh -Y)")
+        } footer: {
+            Text("믿을 수 있는 서버에서만 켜세요. 켜면 서버의 프로그램이 XQuartz 에 뜬 다른 창과 거기서 누르는 키도 볼 수 있습니다. 서버에는 xauth 와 sshd 설정 ‘X11Forwarding yes’ 가 필요합니다. 이미 연결된 터미널은 다시 연결해야 적용됩니다.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            // 설치하고 돌아오면 바로 반영
+            installed = X11Display.xquartzURL != nil
+        }
     }
 }
 

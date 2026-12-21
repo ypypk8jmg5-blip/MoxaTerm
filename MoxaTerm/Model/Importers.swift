@@ -43,6 +43,8 @@ enum Importers {
                     current[i].keyPath = value
                     current[i].auth = .auto
                 }
+            case "forwardx11":
+                for i in current.indices { current[i].x11Forwarding = value.lowercased() == "yes" }
             default:
                 break
             }

@@ -216,6 +216,10 @@ final class TerminalPane: NSObject, ObservableObject, Identifiable {
             cols: cols, rows: rows, keepAlive: AppSettings.shared.keepAliveSeconds)
         conn.onData = { [weak self] data in self?.handleIncoming(data) }
         conn.onState = { [weak self] state in self?.handleSSHState(state) }
+        conn.onNotice = { [weak self] message in
+            self?.terminalView.feed(text: "\r\n\u{1b}[33m⚠ \(message)\u{1b}[0m\r\n")
+            announce(message)
+        }
         ssh = conn
         // 접속 직후 순서: 시작 폴더 → 폴더 따라가기 연동 → 접속 후 스크립트 → (작업 공간 복원이면) 저장 당시 폴더
         pendingStartupCommands = []

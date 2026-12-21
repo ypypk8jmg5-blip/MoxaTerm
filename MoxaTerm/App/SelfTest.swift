@@ -8,6 +8,8 @@ import Security
 /// 환경 변수 (명령줄에 비밀번호가 드러나지 않도록)
 ///   MOXATERM_TEST_PASSWORD      비밀번호 인증으로 시험 (keyPath 자리에 - )
 ///   MOXATERM_TEST_MB            이 크기(MB)로 올리기·내려받기 속도 측정
+///   MOXATERM_TEST_X11           서버에서 실행할 X11 명령 (예: "xdpyinfo | head -3"). DISPLAY 의 X 서버로 X11 포워딩을 시험
+///   MOXATERM_TEST_X11_EXPECT    위 명령의 출력에 있어야 할 글자
 ///   MOXATERM_TEST_FORWARD_PORT  포트 포워딩 대상 원격 포트 (기본: 접속 포트 — 컨테이너면 22)
 ///
 /// 테스트 세션 등록: MoxaTerm --seed-sessions <credentials.tsv> <폴더>
@@ -680,6 +682,56 @@ enum SelfTest {
         },
         savePassword: { _ in }, savePassphrase: { _ in })
 
+    private static func x11ParsingTest() throws -> String {
+        func expect(_ ok: Bool, _ what: String) throws { if !ok { throw SSHError.channel(what) } }
+        // DISPLAY
+        try expect(X11Display.parse(":0") == X11Display(endpoint: .unix("/tmp/.X11-unix/X0"), number: 0, screen: 0), ":0")
+        try expect(X11Display.parse("localhost:10.1") == X11Display(endpoint: .loopback(port: 6010), number: 10, screen: 1), "localhost:10.1")
+        try expect(X11Display.parse("/tmp/launch-a/org.xquartz:0")?.endpoint == .unix("/tmp/launch-a/org.xquartz:0"), "launchd")
+        for bad in ["", "0", "server.example.com:0", ":x", ":-1", ":99999", ":0.0.0"] {
+            try expect(X11Display.parse(bad) == nil, "거절해야 함: \(bad)")
+        }
+        // .Xauthority
+        func entry(_ family: Int, _ parts: [[UInt8]]) -> [UInt8] {
+            ([UInt8(family >> 8), UInt8(family & 255)]) + parts.flatMap { [UInt8($0.count >> 8), UInt8($0.count & 255)] + $0 }
+        }
+        let name = Array(X11Forwarder.authName.utf8)
+        func c(_ v: UInt8) -> [UInt8] { [UInt8](repeating: v, count: 16) }
+        let file = Data(entry(0, [[10, 0, 0, 1], Array("0".utf8), name, c(1)])
+            + entry(256, [Array("old".utf8), Array("0".utf8), name, c(2)])
+            + entry(256, [Array("mac".utf8), Array("1".utf8), name, c(3)])
+            + entry(256, [Array("mac".utf8), Array("0".utf8), name, c(4)]))
+        try expect(X11Display.cookie(in: file, display: 0, hostName: "mac") == Data(c(4)), "쿠키: 이름 일치")
+        try expect(X11Display.cookie(in: file, display: 0, hostName: "new") != nil, "쿠키: 이름이 바뀐 경우")
+        try expect(X11Display.cookie(in: file, display: 5, hostName: "mac") == nil, "쿠키: 없는 화면")
+        try expect(X11Display.cookie(in: file.prefix(file.count - 5), display: 0, hostName: "mac") == Data(c(2)), "쿠키: 잘린 파일")
+        // 첫 패킷
+        let fake = Data(c(9)), real = Data(c(7))
+        func packet(big: Bool, _ value: [UInt8]) -> Data {
+            func n(_ v: UInt8) -> [UInt8] { big ? [0, v] : [v, 0] }
+            return Data([big ? 0x42 : 0x6C, 0] + n(11) + n(0) + n(18) + n(16) + [0, 0] + name + [0, 0] + value)
+        }
+        for big in [true, false] {
+            let sent = packet(big: big, c(9))
+            try expect(X11Forwarder.replaceCookie(in: sent + Data([5, 6]), expected: fake, real: real)
+                       == .accepted(packet(big: big, c(7)) + Data([5, 6])), "쿠키 바꾸기 big=\(big)")
+            for cut in 0..<sent.count {
+                try expect(X11Forwarder.replaceCookie(in: sent.prefix(cut), expected: fake, real: real) == .needMore, "조각 \(cut)")
+            }
+            try expect(X11Forwarder.replaceCookie(in: packet(big: big, c(8)), expected: fake, real: real) == .rejected, "틀린 쿠키")
+            guard case .accepted(let bare) = X11Forwarder.replaceCookie(in: sent, expected: fake, real: nil) else {
+                throw SSHError.channel("쿠키 없는 X 서버")
+            }
+            try expect(bare.count == 12 && bare[6...9].allSatisfy { $0 == 0 }, "쿠키 없는 X 서버 길이")
+        }
+        try expect(X11Forwarder.replaceCookie(in: Data("GET / HTTP/1.1".utf8), expected: fake, real: real) == .rejected, "X11 이 아닌 데이터")
+        // 빠른 접속 · ssh config
+        try expect(SessionProfile.parseQuick("ssh -Y a@h")?.x11Forwarding == true, "-Y")
+        try expect(SessionProfile.parseQuick("ssh -CX -p 2222 a@h")?.x11Forwarding == true, "-CX")
+        try expect(SessionProfile.parseQuick("ssh -i /k/X.pem a@h")?.x11Forwarding == false, "옵션 없음")
+        return "DISPLAY · Xauthority · 쿠키 교체 · -Y"
+    }
+
     private static func run(_ config: SSHConnectConfig) {
         var failures = 0
         func check(_ name: String, _ body: () throws -> String) {
@@ -723,6 +775,42 @@ enum SelfTest {
             Thread.sleep(forTimeInterval: 0.3)
             guard sized else { throw SSHError.channel("pty 크기 변경이 반영되지 않음") }
             return "echo + pty resize ok"
+        }
+
+        // 1-1) X11: 주소·쿠키 해석은 서버 없이도 확인한다
+        check("x11 parsing") { try x11ParsingTest() }
+        if let command = env["MOXATERM_TEST_X11"], let expect = env["MOXATERM_TEST_X11_EXPECT"] {
+            check("x11 forward") {
+                var x11Config = config
+                x11Config.x11Forwarding = true
+                let sem = DispatchSemaphore(value: 0)
+                let lock = NSLock()
+                var output = ""
+                var notices: [String] = []
+                let conn = SSHShellConnection(config: x11Config, interaction: interaction, cols: 100, rows: 30)
+                conn.onData = { d in
+                    let done = lock.withLock { () -> Bool in
+                        output += String(decoding: d, as: UTF8.self)
+                        return output.contains("X11_DONE_7")
+                    }
+                    if done { sem.signal() }
+                }
+                conn.onNotice = { n in lock.withLock { notices.append(n) } }
+                conn.onState = { s in
+                    if case .connected = s { conn.send(Data("\(command); echo X11_DONE_$((3+4))\r".utf8)) }
+                    if case .failed(let m) = s { lock.withLock { notices.append(m) }; sem.signal() }
+                }
+                let t0 = Date()
+                conn.start()
+                let finished = sem.wait(timeout: .now() + 60) == .success
+                let took = Date().timeIntervalSince(t0)
+                conn.close()
+                let (text, told) = lock.withLock { (output, notices.joined(separator: " / ")) }
+                guard finished, (text + told).contains(expect) else {
+                    throw SSHError.channel("‘\(expect)’ 없음. 안내: \(told) 출력: \(text.suffix(1500))")
+                }
+                return String(format: "‘%@’ 확인 (%.1f초)%@", expect, took, told.isEmpty ? "" : " 안내: " + told)
+            }
         }
 
         // 2) SFTP

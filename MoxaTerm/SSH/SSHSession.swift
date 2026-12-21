@@ -60,6 +60,8 @@ struct SSHConnectConfig {
     var timeout: TimeInterval = 15
     /// 대용량 전송용 연결: 하드웨어 가속(AES-NI, Apple Silicon)되는 AES-GCM 을 먼저 협상한다
     var preferFastCiphers = false
+    /// 셸 채널에서 X11 포워딩을 요청한다 (ssh -Y)
+    var x11Forwarding = false
 }
 
 /// 인증 중 알아낸 비밀값. 같은 프로필의 다음 연결(SFTP, 분할 등)에서 다시 묻지 않도록 메모리에 둔다.

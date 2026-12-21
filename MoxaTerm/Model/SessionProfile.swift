@@ -67,6 +67,8 @@ struct SessionProfile: Codable, Identifiable, Hashable {
     var colorTag: Int? = nil
     var logOutput: Bool = false
     var tunnels: [Tunnel] = []
+    /// 서버에서 실행한 그래픽 프로그램의 창을 이 Mac 에 띄운다 (ssh -Y)
+    var x11Forwarding: Bool = false
     var note: String = ""
     /// 파일 내용을 옮기는 방법 (기본 scp)
     var transferMethod: TransferMethod = .scp
@@ -88,7 +90,8 @@ struct SessionProfile: Codable, Identifiable, Hashable {
 
     var connectConfig: SSHConnectConfig {
         SSHConnectConfig(profileID: id, displayName: displayName, host: host, port: port,
-                         username: username.isEmpty ? NSUserName() : username, auth: auth, keyPath: keyPath)
+                         username: username.isEmpty ? NSUserName() : username, auth: auth, keyPath: keyPath,
+                         x11Forwarding: x11Forwarding)
     }
 
     init() {}
@@ -110,6 +113,7 @@ struct SessionProfile: Codable, Identifiable, Hashable {
         colorTag = try c.decodeIfPresent(Int.self, forKey: .colorTag)
         logOutput = try c.decodeIfPresent(Bool.self, forKey: .logOutput) ?? d.logOutput
         tunnels = try c.decodeIfPresent([Tunnel].self, forKey: .tunnels) ?? d.tunnels
+        x11Forwarding = try c.decodeIfPresent(Bool.self, forKey: .x11Forwarding) ?? d.x11Forwarding
         note = try c.decodeIfPresent(String.self, forKey: .note) ?? d.note
         transferMethod = (try? c.decodeIfPresent(TransferMethod.self, forKey: .transferMethod)) ?? d.transferMethod
         parallelStreams = min(16, max(2, try c.decodeIfPresent(Int.self, forKey: .parallelStreams) ?? d.parallelStreams))
@@ -122,7 +126,7 @@ struct SessionProfile: Codable, Identifiable, Hashable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, folder, host, port, username, auth, keyPath, startDirectory, followTerminalFolder
-        case colorTag, logOutput, tunnels, note, lastConnected
+        case colorTag, logOutput, tunnels, x11Forwarding, note, lastConnected
         case transferMethod, parallelStreams, startupScriptIDs, startupScript
     }
 
@@ -141,6 +145,7 @@ struct SessionProfile: Codable, Identifiable, Hashable {
         try c.encodeIfPresent(colorTag, forKey: .colorTag)
         try c.encode(logOutput, forKey: .logOutput)
         try c.encode(tunnels, forKey: .tunnels)
+        try c.encode(x11Forwarding, forKey: .x11Forwarding)
         try c.encode(note, forKey: .note)
         try c.encode(transferMethod, forKey: .transferMethod)
         try c.encode(parallelStreams, forKey: .parallelStreams)
@@ -157,6 +162,7 @@ struct SessionProfile: Codable, Identifiable, Hashable {
         var user: String?
         var target: String?
         var key: String?
+        var x11 = false
         // 값을 하나 받는 ssh 옵션 — 그 값을 서버 주소로 착각하지 않도록 건너뛴다
         let takesValue: Set<String> = ["-o", "-F", "-J", "-L", "-R", "-D", "-E", "-b", "-c", "-m", "-O", "-Q", "-S", "-W", "-w", "-B", "-e"]
         var i = 0
@@ -167,6 +173,13 @@ struct SessionProfile: Codable, Identifiable, Hashable {
             if t == "-i", i + 1 < tokens.count { key = tokens[i + 1]; i += 2; continue }
             if takesValue.contains(t) { i += 2; continue }
             if !t.hasPrefix("-"), target == nil { target = t }
+            // -X, -Y, 그리고 -CY 처럼 값을 받지 않는 옵션과 붙여 쓴 것
+            if t.hasPrefix("-"), t.dropFirst().allSatisfy({ "46AaCfGgKkMNnqsTtVvXxYy".contains($0) }) {
+                for c in t.dropFirst() {
+                    if c == "X" || c == "Y" { x11 = true }
+                    if c == "x" { x11 = false }
+                }
+            }
             i += 1
         }
         guard var rest = target, !rest.isEmpty else { return nil }
@@ -190,6 +203,7 @@ struct SessionProfile: Codable, Identifiable, Hashable {
         p.port = port ?? 22
         p.username = user ?? ""
         if let key { p.keyPath = key; p.auth = .publicKey }
+        p.x11Forwarding = x11
         p.isTemporary = true
         return p
     }
