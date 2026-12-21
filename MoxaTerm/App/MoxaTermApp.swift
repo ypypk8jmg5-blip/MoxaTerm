@@ -65,6 +65,10 @@ struct WindowRoot: View {
                 } else {
                     RestoreOnLaunch.runOnce(workspace)
                 }
+                // Finder 서비스로 연 폴더 (앱을 켜면서 받았거나 ‘새 MoxaTerm 창 열기’)
+                if let dirs = FinderService.shared.takePending() {
+                    workspace.openLocalTabs(in: dirs)
+                }
             }
     }
 }
@@ -91,6 +95,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// MoxaTerm 은 창 안에 자체 탭이 있어 두 겹의 탭이 생기기 때문이다. 대신 윈도우 › 모든 창을 이 창으로 합치기.
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
+        // Finder › 서비스 › MoxaTerm에서 새 탭 열기 / 새 MoxaTerm 창 열기
+        MainActor.assumeIsolated { FinderService.shared.register() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
