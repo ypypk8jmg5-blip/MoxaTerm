@@ -55,6 +55,8 @@ final class Workspace: ObservableObject {
     @Published var sendRequest: SendRequest?
     /// 탭 이름 바꾸기 창
     @Published var renamingTab: TerminalTab?
+    /// 이동한 폴더 기록 창을 띄운 패널 (패널 제목 누르기, 패널 › 이동한 폴더 ⌘⇧H)
+    @Published var historyPaneID: UUID?
 
     let store: SessionStore
     let workspaces: WorkspaceStore
@@ -265,6 +267,7 @@ final class Workspace: ObservableObject {
             let tab = TerminalTab(root: build(snap.root))
             tab.customTitle = snap.title
             tab.broadcast = BroadcastMode(rawValue: snap.broadcast) ?? .off
+            if let dirs = snap.directories { tab.restoreDirectoryHistory(dirs) }
             let list = tab.panes
             if list.indices.contains(snap.focusedPane) { tab.focusedPaneID = list[snap.focusedPane].id }
             if let z = snap.zoomedPane, list.indices.contains(z) { tab.zoomedPaneID = list[z].id }

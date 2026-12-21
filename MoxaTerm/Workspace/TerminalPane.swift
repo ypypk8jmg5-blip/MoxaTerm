@@ -7,6 +7,14 @@ import SwiftUI
 final class MoxaTerminalView: TerminalView {
     var onFocus: (() -> Void)?
     var contextMenuProvider: (() -> NSMenu)?
+    /// vim·top·less 처럼 전체 화면(대체 버퍼)을 쓰는 프로그램이 떠 있는가
+    private(set) var isFullScreenProgram = false
+
+    nonisolated override func bufferActivated(source: Terminal) {
+        super.bufferActivated(source: source)
+        let alternate = source.isCurrentBufferAlternate
+        DispatchQueue.main.async { [weak self] in self?.isFullScreenProgram = alternate }
+    }
 
     override func mouseDown(with event: NSEvent) {
         onFocus?()
@@ -101,6 +109,10 @@ final class TerminalPane: NSObject, ObservableObject, Identifiable {
     private var log: FileHandle?
     private var pendingStartupCommands: [String] = []
     private var started = false
+    /// 탭의 폴더 기록에 마지막으로 넣은 폴더 (같은 폴더를 거듭 넣지 않게)
+    private var lastRecordedDirectory: String?
+    /// 로컬 셸은 출력이 멎은 뒤 셸의 현재 폴더를 읽어 본다 (zsh/bash/fish 모두 같은 방법)
+    private var directoryCheck: DispatchWorkItem?
 
     /// SFTP 브라우저 (SSH 패널에서 처음 열 때 만든다)
     private(set) lazy var files: FileBrowserModel? = profile.map { FileBrowserModel(pane: self, profile: $0) }
@@ -297,6 +309,47 @@ final class TerminalPane: NSObject, ObservableObject, Identifiable {
     func handleIncoming(_ data: Data) {
         terminalView.feed(byteArray: ArraySlice([UInt8](data)))
         log?.write(data)
+        if isLocal { scheduleDirectoryCheck() }
+    }
+
+    // MARK: - 이동한 폴더 기록 (탭이 함께 씀)
+
+    /// 이 패널의 폴더가 어디의 것인가: 로컬이면 "이 Mac", SSH 면 user@host
+    var origin: String { profile?.address ?? "이 Mac" }
+
+    private func scheduleDirectoryCheck() {
+        directoryCheck?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let dir = self.currentDirectory else { return }
+            self.noteDirectory(dir)
+        }
+        directoryCheck = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+    }
+
+    private func noteDirectory(_ path: String) {
+        guard !path.isEmpty, path != lastRecordedDirectory else { return }
+        lastRecordedDirectory = path
+        workspace?.tab(of: self)?.recordDirectory(path, origin: origin)
+    }
+
+    /// 셸이 아닌 프로그램이 앞에서 돌고 있는가. 로컬은 프로세스로 정확히 알고,
+    /// SSH 는 vim·top 처럼 전체 화면(대체 버퍼)을 쓰는 것만 알 수 있다.
+    var isRunningProgram: Bool {
+        if terminalView.isFullScreenProgram { return true }
+        guard let local, local.childfd >= 0, local.shellPid > 0 else { return false }
+        let fg = tcgetpgrp(local.childfd)
+        return fg > 0 && fg != local.shellPid
+    }
+
+    /// 이 패널을 그 폴더로 옮긴다: 입력 중이던 줄을 지우고 cd. 프로그램이 돌고 있으면 보내지 않고 false.
+    @discardableResult
+    func changeDirectory(to path: String) -> Bool {
+        guard status == .connected, !isRunningProgram else { return false }
+        // ^U 로 입력 중이던 줄을 지우고, 앞의 공백은 셸 히스토리에 남지 않게 하기 위함
+        sendText("\u{15} cd -- \(Self.shellQuote(path))\r")
+        announce("\(displayName): \((path as NSString).lastPathComponent) 폴더로 이동")
+        return true
     }
 
     /// 사용자가 입력한 값을 이 패널의 서버로 보낸다 (브로드캐스트와 무관)
@@ -424,6 +477,7 @@ extension TerminalPane: TerminalViewDelegate {
         }
         remoteCwd = path.removingPercentEncoding ?? path
         files?.terminalFolderChanged(remoteCwd!)
+        noteDirectory(remoteCwd!)
     }
 
     func send(source: TerminalView, data: ArraySlice<UInt8>) {

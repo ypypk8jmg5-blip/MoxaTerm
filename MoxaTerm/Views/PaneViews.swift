@@ -232,16 +232,37 @@ struct PaneHeader: View {
         HStack(spacing: 6) {
             GroupChip(group: pane.group)
             statusIcon
-            Text(pane.title)
-                .font(.system(size: 12 * scale, weight: isFocused ? .semibold : .regular))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .layoutPriority(1)
-            if !compact {
-                Text(pane.subtitle)
-                    .font(.system(size: 11 * scale))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+            // 제목을 누르면 이 탭에서 이동한 폴더 기록 → 고르면 이 패널이 그 폴더로 이동
+            Button {
+                workspace.focus(pane, makeFirstResponder: false)
+                workspace.historyPaneID = workspace.historyPaneID == pane.id ? nil : pane.id
+            } label: {
+                HStack(spacing: 4) {
+                    Text(pane.title)
+                        .font(.system(size: 12 * scale, weight: isFocused ? .semibold : .regular))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if !compact {
+                        Text(pane.subtitle)
+                            .font(.system(size: 11 * scale))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8 * scale, weight: .bold))
+                        .foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .layoutPriority(1)
+            .help("누르면 이 탭에서 이동한 폴더를 보고 그 폴더로 이동합니다 (⌘⇧H)")
+            .accessibilityLabel("\(pane.title), 이동한 폴더 보기")
+            .popover(isPresented: Binding(get: { workspace.historyPaneID == pane.id },
+                                          set: { if !$0, workspace.historyPaneID == pane.id { workspace.historyPaneID = nil } }),
+                     arrowEdge: .bottom) {
+                DirectoryHistoryView(pane: pane, tab: tab) { workspace.historyPaneID = nil }
+                    .environmentObject(workspace)
             }
             Spacer(minLength: 4)
             if receives {

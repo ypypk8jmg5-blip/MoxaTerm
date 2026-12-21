@@ -117,6 +117,9 @@ struct AppCommands: Commands {
                 .keyboardShortcut("i", modifiers: [.command, .shift])
             Button("패널을 새 탭으로 떼기") { workspace.breakOutPane() }
                 .keyboardShortcut("b", modifiers: [.command, .option])
+            Button("이동한 폴더 보기…") { workspace.historyPaneID = workspace.focusedPane?.id }
+                .keyboardShortcut("h", modifiers: [.command, .shift])
+                .disabled(workspace.focusedPane == nil)
             Divider()
             Button("작업 공간 저장…") { workspace.showSaveWorkspace = true }
                 .keyboardShortcut("s", modifiers: [.command, .option])
@@ -193,6 +196,7 @@ struct ShortcutsHelpView: View {
                                      ("⌃⌘1…6", "선택한 패널을 그룹 1~6 으로"), ("⌃⌘0", "그룹 해제")]),
         ("터미널", [("드래그", "선택하면 바로 복사"), ("우클릭", "붙여넣기 (⌃+클릭은 메뉴)"), ("⌘F", "찾기"), ("⌘K", "화면 지우기"),
                    ("⌘+ / ⌘- / ⌘0", "글자 크게 / 작게 / 기본"),
+                   ("패널 제목 누르기 / ⌘⇧H", "이 탭에서 이동한 폴더 보기 → 고르면 그 폴더로 cd"),
                    ("Finder 우클릭 › 서비스", "MoxaTerm에서 새 탭 열기 / 새 MoxaTerm 창 열기 (그 폴더에서 로컬 셸)")]),
         ("사이드바", [("⌘⌥1", "세션 목록"), ("⌘⌥2", "파일(SFTP)"), ("⌘⌥3", "터널"), ("⌘⌥4", "열린 창"), ("⌘⌥F", "세션 검색"),
                      ("Return / 두 번 클릭", "선택한 세션에 접속"), ("⌘ 또는 ⇧ + 클릭", "여러 세션 선택 → 격자로 열기")]),

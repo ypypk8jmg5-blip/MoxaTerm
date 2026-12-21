@@ -100,6 +100,25 @@ final class TerminalTab: ObservableObject, Identifiable {
     @Published var zoomedPaneID: UUID?
     @Published var broadcast: BroadcastMode = .off
     @Published var customTitle: String?
+    /// 이 탭의 패널들이 이동한 폴더 (최근 것부터). 패널 제목을 누르면 보이고, 고르면 그 패널이 그 폴더로 이동한다.
+    @Published private(set) var directoryHistory: [DirectoryVisit] = []
+    static let historyLimit = 30
+
+    /// 폴더 이동을 기록한다. 같은 곳은 맨 앞으로 옮긴다.
+    func recordDirectory(_ path: String, origin: String) {
+        let visit = DirectoryVisit(path: path, origin: origin)
+        if directoryHistory.first == visit { return }
+        directoryHistory.removeAll { $0 == visit }
+        directoryHistory.insert(visit, at: 0)
+        if directoryHistory.count > Self.historyLimit { directoryHistory.removeLast(directoryHistory.count - Self.historyLimit) }
+    }
+
+    func clearDirectoryHistory() { directoryHistory.removeAll() }
+
+    /// 작업 공간을 다시 열 때 저장해 둔 기록을 되살린다
+    func restoreDirectoryHistory(_ list: [DirectoryVisit]) {
+        directoryHistory = Array(list.prefix(Self.historyLimit))
+    }
 
     init(root: SplitNode) {
         self.root = root
@@ -114,7 +133,8 @@ final class TerminalTab: ObservableObject, Identifiable {
                            root: root.layoutNode(),
                            broadcast: broadcast.rawValue,
                            focusedPane: list.firstIndex { $0.id == focusedPaneID } ?? 0,
-                           zoomedPane: list.firstIndex { $0.id == zoomedPaneID })
+                           zoomedPane: list.firstIndex { $0.id == zoomedPaneID },
+                           directories: directoryHistory.isEmpty ? nil : directoryHistory)
     }
     var focusedPane: TerminalPane? { panes.first { $0.id == focusedPaneID } ?? panes.first }
     var zoomedPane: TerminalPane? { panes.first { $0.id == zoomedPaneID } }

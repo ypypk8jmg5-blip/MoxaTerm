@@ -27,6 +27,16 @@ struct TabSnapshot: Codable, Hashable {
     /// 패널 순서(왼쪽 위부터) 기준 번호
     var focusedPane: Int = 0
     var zoomedPane: Int?
+    /// 이 탭의 패널들이 이동한 폴더 (최근 것부터). 예전 파일에는 없다.
+    var directories: [DirectoryVisit]?
+}
+
+/// 탭의 패널이 이동한 폴더 하나. 탭의 모든 패널이 같은 기록을 함께 쓴다.
+struct DirectoryVisit: Codable, Hashable, Identifiable {
+    var path: String
+    /// 어디의 폴더인가: 로컬 셸이면 "이 Mac", SSH 면 user@host
+    var origin: String
+    var id: String { origin + "\u{0}" + path }
 }
 
 /// workspaces.json — 이름 붙여 저장한 작업 공간들과, 마지막으로 종료할 때의 작업 공간
