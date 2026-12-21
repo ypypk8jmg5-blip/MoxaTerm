@@ -112,7 +112,7 @@ open build/Build/Products/Debug/MoxaTerm.app
 
 ## 배포
 
-결과는 `dist/MoxaTerm-<버전>.dmg` 와 `.sha256` 입니다. Apple 실리콘·Intel 겸용(유니버설), macOS 14 이상, 약 11MB입니다.
+결과는 `dist/MoxaTerm-<버전>.dmg` 와 `.sha256` 입니다. Apple 실리콘·Intel 겸용(유니버설), macOS 14 이상, 약 10MB입니다.
 DMG 안에는 앱, ‘응용 프로그램’ 바로 가기, 설치 안내문(`scripts/dmg/`)이 들어 있습니다.
 
 ```bash
