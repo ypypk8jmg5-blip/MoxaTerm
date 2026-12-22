@@ -104,8 +104,8 @@ SwiftTerm 에는 빌드 플러그인(`SwiftTermBuildInfoPlugin`: git 정보·ter
 
 ```bash
 xcodebuild -project MoxaTerm.xcodeproj -scheme MoxaTerm -configuration Debug \
-  -derivedDataPath build -skipPackagePluginValidation build
-open build/Build/Products/Debug/MoxaTerm.app
+  -derivedDataPath build.noindex -skipPackagePluginValidation build
+open build.noindex/Build/Products/Debug/MoxaTerm.app
 ```
 
 `MoxaTerm.xcodeproj` 와 xcframework 는 생성물이라 git 에 넣지 않습니다. 설정은 `project.yml` 을 고칩니다.
@@ -134,18 +134,18 @@ TEAM_ID=ABCDE12345 scripts/release.sh --notarize # 정식 배포 (Developer ID �
 
 ```bash
 # 키 인증
-build/Build/Products/Debug/MoxaTerm.app/Contents/MacOS/MoxaTerm --selftest <host> <port> <user> <개인키경로>
+build.noindex/Build/Products/Debug/MoxaTerm.app/Contents/MacOS/MoxaTerm --selftest <host> <port> <user> <개인키경로>
 # 비밀번호 인증 (비밀번호는 환경 변수로) + 전송 방식별 무결성·속도 점검
 MOXATERM_TEST_PASSWORD=… MOXATERM_TEST_METHODS=scp,sftp,parallel MOXATERM_TEST_MB=256 \
 MOXATERM_TEST_STREAMS=4 MOXATERM_TEST_FORWARD_PORT=22 \
-  build/Build/Products/Debug/MoxaTerm.app/Contents/MacOS/MoxaTerm --selftest <host> <port> <user> -
+  build.noindex/Build/Products/Debug/MoxaTerm.app/Contents/MacOS/MoxaTerm --selftest <host> <port> <user> -
 ```
 
 X11 포워딩까지 보려면 서버에서 실행할 명령과 출력에 있어야 할 글자를 줍니다 (서버에 `xdpyinfo` 필요).
 
 ```bash
 MOXATERM_TEST_X11='xdpyinfo | grep dimensions' MOXATERM_TEST_X11_EXPECT='pixels' \
-  build/Build/Products/Debug/MoxaTerm.app/Contents/MacOS/MoxaTerm --selftest <host> <port> <user> <개인키경로>
+  build.noindex/Build/Products/Debug/MoxaTerm.app/Contents/MacOS/MoxaTerm --selftest <host> <port> <user> <개인키경로>
 ```
 
 측정 예 (M1 Pro, 1GB 무작위 파일, 같은 Mac 의 sshd — 네트워크 제약 없음):
@@ -163,7 +163,7 @@ Docker Desktop 컨테이너로는 포트 포워딩 경로가 약 180 MB/s 에서
 
 ```bash
 MOXATERM_TEST_MB=256 MOXATERM_TEST_DIRECT=user02@172.17.0.3 \
-  build/Build/Products/Debug/MoxaTerm.app/Contents/MacOS/MoxaTerm --selftest-relay testenv/.secrets/credentials.tsv test-01 test-02 test-03 test-04 test-05
+  build.noindex/Build/Products/Debug/MoxaTerm.app/Contents/MacOS/MoxaTerm --selftest-relay testenv/.secrets/credentials.tsv test-01 test-02 test-03 test-04 test-05
 ```
 
 측정 예 (Docker 테스트 서버, 256MB): 중계 약 100~110 MB/s, 4대 동시 7.3초(받은 합계 141 MB/s, 한 대씩 4번이면 약 9.5초), 서버끼리 직접 97 MB/s.
@@ -173,7 +173,7 @@ Docker Desktop 은 모든 서버가 같은 가상 머신의 네트워크(합계 
 
 ```bash
 # 보관함 쓰기·읽기, 예전 세션별 항목 옮기기, 지우기, 동시 읽기
-MOXATERM_KEYCHAIN_NO_UI=1 build/Build/Products/Debug/MoxaTerm.app/Contents/MacOS/MoxaTerm --selftest-keychain
+MOXATERM_KEYCHAIN_NO_UI=1 build.noindex/Build/Products/Debug/MoxaTerm.app/Contents/MacOS/MoxaTerm --selftest-keychain
 # 빌드가 바뀌면 암호 창이 몇 번 뜨는지: A 로 쓰고 다른 빌드 B 로 읽는다. 셸에서 바로 실행하면 확인을 건너뛰므로 open 으로 띄운다
 open -W -n --stdout /dev/stdout --env MOXATERM_KEYCHAIN_NO_UI=1 A.app --args --keychain-bench write-vault   # 또는 write-legacy
 open -W -n --stdout /dev/stdout --env MOXATERM_KEYCHAIN_NO_UI=1 B.app --args --keychain-bench read          # 끝나면 … wipe
@@ -192,7 +192,7 @@ test-10 은 scp 를 뺀 서버라 SCP → SFTP 자동 전환을 시험할 수 �
 
 ```bash
 # 10대를 앱의 세션 목록(test/docker 폴더)에 등록하고 비밀번호는 키체인에 넣기 (앱을 끈 상태에서)
-build/Build/Products/Debug/MoxaTerm.app/Contents/MacOS/MoxaTerm --seed-sessions testenv/.secrets/credentials.tsv test/docker
+build.noindex/Build/Products/Debug/MoxaTerm.app/Contents/MacOS/MoxaTerm --seed-sessions testenv/.secrets/credentials.tsv test/docker
 ```
 
 ## 구조

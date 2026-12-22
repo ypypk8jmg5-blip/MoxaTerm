@@ -18,7 +18,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT="$ROOT/build/release"
+# 이름이 .noindex 로 끝나는 폴더는 Spotlight 가 건너뛴다: 빌드한 사본이 앱 목록에 MoxaTerm 으로 또 나오지 않게
+OUT="$ROOT/build.noindex/release"
 DIST="$ROOT/dist"
 NOTARY_PROFILE="${NOTARY_PROFILE:-moxaterm-notary}"
 
@@ -107,6 +108,13 @@ SetFile -a C "$MNT" 2>/dev/null || xcrun SetFile -a C "$MNT" 2>/dev/null || true
 hdiutil detach "$MNT" -quiet
 hdiutil convert "$RW" -format UDZO -imagekey zlib-level=9 -o "$DMG" >/dev/null
 rm -rf "$STAGE" "$RW"
+
+# 빌드하면서 시스템에 등록된 사본을 등록에서 빼고 지운다: Finder 서비스와 ‘다음으로 열기’가 설치된 앱만 쓰도록
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+for COPY in "$APP" "$OUT/dd/Build/Products/Release/MoxaTerm.app" "$MNT/MoxaTerm.app"; do
+  "$LSREGISTER" -u "$COPY" >/dev/null 2>&1 || true
+done
+rm -rf "$APP" "$OUT/dd/Build/Products/Release/MoxaTerm.app"
 
 if [[ $MODE == notarize ]]; then
   codesign --sign "Developer ID Application" --timestamp "$DMG"

@@ -3,6 +3,7 @@
 xcuserdata/
 DerivedData/
 build/
+build.noindex/
 .swiftpm/
 
 # 생성물 (scripts/build-libssh2.sh 로 다시 만듦)
