@@ -2,6 +2,18 @@
 
 MobaXterm 스타일의 macOS용 SSH / SFTP 클라이언트. Linux Terminator 의 화면 분할·브로드캐스트를 더했습니다.
 
+## 다운로드
+
+**[최신 버전 받기](https://github.com/ypypk8jmg5-blip/MoxaTerm/releases/latest)** (macOS 14 이상, Apple 실리콘·Intel)
+
+1. 열린 페이지 아래쪽 Assets 에서 `MoxaTerm-<버전>.dmg` 를 받습니다. ‘Source code’ 는 앱이 아니라 소스 코드입니다.
+2. DMG 를 열고 MoxaTerm 을 ‘응용 프로그램’ 폴더로 끌어 놓습니다.
+3. Apple 공증을 받지 않은 배포본이라 처음 열 때 경고가 나옵니다. 시스템 설정 › 개인정보 보호 및 보안 › **‘그래도 열기’** 를 누르세요.
+
+사용법은 [사용설명서](docs/MoxaTerm-사용설명서.pptx)와 [카탈로그](docs/MoxaTerm-카탈로그.pdf)에 있습니다.
+
+## 소개
+
 - UI: SwiftUI + AppKit, 한국어
 - 터미널: [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm)
 - SSH/SFTP: libssh2 1.11.1 + OpenSSL 3.5 LTS (정적 링크, `Vendor/CLibSSH2.xcframework`)
