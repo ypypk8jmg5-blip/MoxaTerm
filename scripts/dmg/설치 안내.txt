@@ -1,7 +1,7 @@
 MoxaTerm 설치 안내
 ==================
 
-요구 사항: macOS 14 (Sonoma) 이상, Apple 실리콘·Intel 모두 지원
+요구 사항: macOS 14 (Sonoma) 이상, Apple 실리콘(M1 이후) Mac 전용
 
 1. 설치: 이 창의 MoxaTerm 아이콘을 옆의 ‘응용 프로그램’ 폴더로 끌어 놓습니다.
 2. 실행: 응용 프로그램 폴더에서 MoxaTerm 을 엽니다.

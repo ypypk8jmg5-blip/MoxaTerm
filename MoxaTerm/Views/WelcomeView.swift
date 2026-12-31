@@ -17,6 +17,9 @@ struct WelcomeView: View {
                         .accessibilityAddTraits(.isHeader)
                     Text("SSH 터미널 · SFTP 파일 전송 · 화면 분할을 한 창에서")
                         .font(.title3).foregroundStyle(.secondary)
+                    Text("버전 \(AboutInfo.version)")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .textSelection(.enabled)
                 }
 
                 // 빠른 접속

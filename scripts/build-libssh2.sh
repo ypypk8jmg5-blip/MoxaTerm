@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# OpenSSL(정적) + libssh2(정적)를 arm64/x86_64 유니버설로 빌드해서
+# OpenSSL(정적) + libssh2(정적)를 arm64(Apple 실리콘)로 빌드해서
 # Vendor/CLibSSH2.xcframework 하나로 묶는다. Swift에서는 `import CLibSSH2`.
 #
 # 사용법: scripts/build-libssh2.sh        (이미 있으면 건너뜀)
@@ -11,7 +11,7 @@ OPENSSL_SHA256="809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
 LIBSSH2_VERSION="1.11.1"
 LIBSSH2_SHA256="d9ec76cbe34db98eec3539fe2c899d26b0c837cb3eb466a56b0f109cabf658f7"
 MACOS_MIN="14.0"
-ARCHS=(arm64 x86_64)
+ARCHS=(arm64)
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$ROOT/Vendor/.build"
@@ -83,12 +83,12 @@ for ARCH in "${ARCHS[@]}"; do
     "$PREFIX/lib/libssh2.a" "$PREFIX/lib/libssl.a" "$PREFIX/lib/libcrypto.a" 2>/dev/null
 done
 
-echo "==> 유니버설 라이브러리 + xcframework"
-UNI="$WORK/dist/universal"
-mkdir -p "$UNI/Headers"
-lipo -create $(for A in "${ARCHS[@]}"; do echo "$WORK/dist/$A/libCLibSSH2.a"; done) -output "$UNI/libCLibSSH2.a"
-cp "$WORK/dist/arm64/include/"libssh2*.h "$UNI/Headers/"
-cat > "$UNI/Headers/module.modulemap" <<'EOF'
+echo "==> xcframework"
+LIB="$WORK/dist/xcframework"
+mkdir -p "$LIB/Headers"
+cp "$WORK/dist/arm64/libCLibSSH2.a" "$LIB/libCLibSSH2.a"
+cp "$WORK/dist/arm64/include/"libssh2*.h "$LIB/Headers/"
+cat > "$LIB/Headers/module.modulemap" <<'EOF'
 module CLibSSH2 {
     header "libssh2.h"
     header "libssh2_sftp.h"
@@ -97,7 +97,7 @@ module CLibSSH2 {
     export *
 }
 EOF
-xcodebuild -create-xcframework -library "$UNI/libCLibSSH2.a" -headers "$UNI/Headers" -output "$OUT" >/dev/null
+xcodebuild -create-xcframework -library "$LIB/libCLibSSH2.a" -headers "$LIB/Headers" -output "$OUT" >/dev/null
 
 echo "완료: $OUT"
-lipo -info "$UNI/libCLibSSH2.a"
+lipo -info "$LIB/libCLibSSH2.a"

@@ -207,7 +207,9 @@ struct SessionListView: View {
 
     private func openSelected(_ ids: Set<UUID>, grid: Bool) {
         let list = store.profiles.filter { ids.contains($0.id) }
-        if grid { workspace.openGrid(list) } else if let p = list.first { workspace.open(p) }
+        if grid { workspace.openGrid(list) } else if let p = list.first {
+            if p.folder == LinkShareLink.folder { workspace.openInLinkShareTab(p) } else { workspace.open(p) }
+        }
     }
 
     private func confirmDelete(_ list: [SessionProfile]) {

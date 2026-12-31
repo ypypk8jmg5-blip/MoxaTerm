@@ -1,7 +1,7 @@
 MoxaTerm 설치 안내 (팀 내부 배포판)
 ====================================
 
-요구 사항: macOS 14 (Sonoma) 이상, Apple 실리콘·Intel 모두 지원
+요구 사항: macOS 14 (Sonoma) 이상, Apple 실리콘(M1 이후) Mac 전용
 
 
 1. 설치

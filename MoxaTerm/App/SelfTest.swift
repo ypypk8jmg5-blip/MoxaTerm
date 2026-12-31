@@ -24,6 +24,7 @@ enum SelfTest {
         if let i = args.firstIndex(of: "--seed-sessions"), args.count >= i + 3 {
             seedSessions(tsv: args[i + 1], folder: args[i + 2])
         }
+        if args.contains("--selftest-link") { linkTest() }
         if args.contains("--selftest-keychain") { keychainTest() }
         if args.contains("--keychain-check") { keychainCheck() }
         if let i = args.firstIndex(of: "--keychain-bench"), args.count > i + 1 { keychainBench(args[i + 1]) }
@@ -39,6 +40,31 @@ enum SelfTest {
                                       port: Int(args[i + 2]) ?? 22, username: args[i + 3],
                                       auth: usePassword ? .password : .publicKey, keyPath: usePassword ? "" : args[i + 4])
         Thread.detachNewThread { run(config) }
+    }
+
+    /// moxaterm:// 주소 해석과 저장된 세션 찾기 (네트워크를 쓰지 않는다)
+    private static func linkTest() -> Never {
+        func parse(_ s: String) -> SessionProfile? { URL(string: s).flatMap(LinkShareLink.parse) }
+        var failed = 0
+        func check(_ name: String, _ ok: Bool) { log("\(ok ? "PASS" : "FAIL") \(name)"); if !ok { failed += 1 } }
+        let p = parse("moxaterm://connect?host=192.168.0.10&port=2222&user=sam&name=%EC%9E%91%EC%97%85%EC%8B%A4&password=x&keyPath=/k&startupScript=rm")
+        check("주소", p?.host == "192.168.0.10" && p?.port == 2222 && p?.username == "sam" && p?.name == "작업실" && p?.folder == "LinkShare")
+        check("키와 명령은 받지 않음", p?.keyPath == "" && p?.startupScript == "" && p?.startupScriptIDs == [] && p?.auth == .auto)
+        check("기본 포트", parse("moxaterm://connect?host=h&user=u")?.port == 22)
+        for bad in ["moxaterm://connect?host=-oProxyCommand&user=u", "moxaterm://connect?host=h&user=-l", "moxaterm://connect?host=h",
+                    "moxaterm://connect?user=u", "moxaterm://connect?host=h&user=u&port=0", "moxaterm://connect?host=h&user=u&port=x",
+                    "moxaterm://run?host=h&user=u", "moxaterm://connect?host=a%20b&user=u", "moxaterm://connect?host=h&user=u%0Ax", "moxaterm://connect?host=h&user=u%0A"] {
+            check("거부 \(bad)", parse(bad) == nil)
+        }
+        check("이름의 줄바꿈 제거", parse("moxaterm://connect?host=h&user=u&name=a%0Ab%E2%80%AEc")?.name == "abc")
+        guard let p else { exit(1) }
+        var other = p; other.id = UUID(); other.folder = "운영"
+        var moved = p; moved.id = UUID(); moved.host = "192.168.0.99"
+        check("LinkShare 폴더의 세션은 바로 접속", LinkShareLink.match(p, in: [other, p]) == .saved(p))
+        check("다른 폴더의 세션은 확인", LinkShareLink.match(p, in: [other]) == .savedElsewhere(other))
+        check("바뀐 주소", LinkShareLink.match(p, in: [moved]) == .moved(moved))
+        check("처음 보는 서버", LinkShareLink.match(p, in: []) == .unknown)
+        exit(failed == 0 ? 0 : 1)
     }
 
     @MainActor
