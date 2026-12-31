@@ -121,6 +121,8 @@ xcodebuild -project MoxaTerm.xcodeproj -scheme MoxaTerm -configuration Debug \
 open build.noindex/Build/Products/Debug/MoxaTerm.app
 ```
 
+카탈로그는 `docs/catalog/catalog.html` 을 고친 뒤 `scripts/build-catalog.sh` 로 PDF 를 다시 만듭니다 (Google Chrome 필요).
+
 `MoxaTerm.xcodeproj` 와 xcframework 는 생성물이라 git 에 넣지 않습니다. 설정은 `project.yml` 을 고칩니다.
 
 ## 배포

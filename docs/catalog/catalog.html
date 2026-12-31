@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>MoxaTerm 제품 소개</title>
+<!-- 카탈로그 원본. 고친 뒤 scripts/build-catalog.sh 로 docs/MoxaTerm-카탈로그.pdf 를 다시 만든다. 글꼴은 Google Fonts 에서 받는다. -->
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&family=Noto+Sans+KR:wght@400;500;700;800&display=block" rel="stylesheet">
+<style>
+@page { size: A4; margin: 0 }
+* { box-sizing: border-box; margin: 0; padding: 0 }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact }
+body { font: 400 12px/1.5 "Noto Sans KR", sans-serif; color: #1e293b; letter-spacing: -.1px }
+code { font: 500 .95em "JetBrains Mono", monospace; letter-spacing: 0 }
+.page { position: relative; width: 210mm; height: 297mm; padding: 0 56px; overflow: hidden; break-after: page }
+.page:last-child { break-after: auto }
+footer { position: absolute; left: 56px; right: 56px; bottom: 28px; display: flex; justify-content: space-between; font-size: 11px; color: #64748b }
+.navy { position: absolute; inset: 0 0 auto 0; height: 470px; background: #0f172a }
+.page > *:not(.navy):not(footer) { position: relative }
+.brand { display: flex; align-items: center; padding-top: 52px; color: #fff }
+.brand img { width: 60px; margin-right: 14px }
+.brand b { display: block; font-size: 26px; font-weight: 700; line-height: 1.35 }
+.brand span { color: #a9b6cc }
+.brand .ver { margin-left: auto; padding: 5px 12px; border: 1px solid #2f6b68; border-radius: 99px; color: #e2fdf5 }
+h1 { margin-top: 18px; font-size: 40px; font-weight: 800; line-height: 1.25; color: #fff; letter-spacing: -.5px }
+h1 em { font-style: normal; color: #5eead4 }
+.lead { margin: 10px 0 16px; font-size: 14.5px; line-height: 1.55; color: #cbd5e1 }
+.hero { display: block; width: 100%; border-radius: 12px; box-shadow: 0 16px 36px rgba(15,23,42,.22), 0 0 0 1px #cbd5e1 }
+.cap { margin-top: 6px; color: #475569 }
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px }
+.card { padding: 12px 18px 11px; border-radius: 12px; background: #f1f5fb }
+.card h3 { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; font-size: 16px; font-weight: 700; color: #0f172a }
+.card svg { width: 22px; height: 22px; fill: none; stroke: #0b7a68; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+.card p { font-size: 12.5px; line-height: 1.55; color: #334155 }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 20px; padding-top: 13px; border-top: 1px solid #cbd5e1 }
+.stats div { padding-left: 14px; border-left: 1px solid #dbe2ec; font-size: 11.5px; color: #475569; white-space: nowrap }
+.stats div:first-child { padding-left: 0; border: 0 }
+.stats b { display: block; font-size: 22px; line-height: 1.4; color: #0f172a }
+.stats small { font-size: 13px }
+.top { display: flex; align-items: flex-end; justify-content: space-between; padding: 48px 0 10px; border-bottom: 2px solid #0f172a }
+h2 { font-size: 26px; font-weight: 800; line-height: 1.4; color: #0f172a }
+.top span { display: flex; align-items: center; gap: 9px; color: #475569 }
+.top img { width: 22px }
+.shots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 14px }
+.shots > div { min-width: 0 }
+.shot { position: relative; height: 148px; overflow: hidden; border: 1px solid #cbd5e1; border-radius: 9px; background: #1c1d21 }
+.shot > img:first-child { width: 100%; height: 100%; object-fit: cover; object-position: left top }
+.shot > img.term { width: 330px; height: auto; max-width: none }
+.shot .clock { position: absolute; right: 10px; bottom: 8px; width: 88px; border-radius: 5px }
+.cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 14px }
+.cols h3 { margin: 0 0 5px; font-size: 13.5px; font-weight: 700; color: #0b7a68 }
+.cols ul + h3 { margin-top: 15px }
+li { position: relative; margin-bottom: 3.5px; padding-left: 15px; list-style: none; line-height: 1.48; word-break: keep-all }
+li::before { content: ""; position: absolute; left: 0; top: 7px; width: 5px; height: 5px; border-radius: 50%; background: #0b7a68 }
+.bottom { position: absolute !important; left: 56px; right: 56px; bottom: 76px; display: grid; grid-template-columns: 404px 1fr; gap: 18px; align-items: stretch }
+.bottom h3 { font-size: 13.5px; color: #0f172a }
+table { width: 100%; margin: 7px 0 6px; border-collapse: collapse }
+th, td { padding: 6.5px 10px; text-align: left; border-bottom: 1px solid #cbd5e1 }
+th { background: #0f172a; color: #fff }
+th:last-child, td:last-child { text-align: right }
+td:first-child, .best td:last-child { font-weight: 700 }
+.best td { background: #e6f5f1 }
+.note { font-size: 11.5px; color: #475569 }
+.req { padding: 14px 16px; border-radius: 12px; background: #f1f5fb }
+.req p { margin-top: 8px }
+</style>
+</head>
+<body>
+<section class="page">
+  <div class="navy"></div>
+  <div class="brand"><img src="images/icon.png" alt=""><div><b>MoxaTerm</b><span>macOS용 SSH · SFTP · 분할 터미널</span></div><div class="ver">버전 1.4 · macOS 14 이상 · Apple 실리콘</div></div>
+  <h1>서버 열 대를 한 창에서,<br><em>파일은 10G 속도로.</em></h1>
+  <p class="lead">Windows 에서 쓰던 MobaXterm 의 편리함(세션 관리·자동 로그인·SFTP 파일 창)에 Linux Terminator 의 화면 분할과 브로드캐스트를 더한 Mac 전용 터미널입니다.</p>
+  <img class="hero" src="images/main.jpg" alt="서버 4대를 2×2로 연 MoxaTerm 창">
+  <p class="cap">서버 4대를 2×2로 열고, 주황 그룹 두 대를 ‘입력 공유’로 묶은 모습. 왼쪽 파일 창은 터미널의 현재 폴더를 따라갑니다.</p>
+  <div class="cards">
+    <div class="card"><h3><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 7h.01M6 17h.01"/></svg>접속 · 계정 관리</h3>
+      <p>폴더로 정리한 세션, 키체인 자동 로그인(Touch ID 선택), 키·에이전트·OTP 인증, <code>~/.ssh/config</code>·MobaXterm 가져오기, X11 포워딩. LinkShare 의 기기 메뉴에서 눌러 바로 접속할 수도 있습니다.</p></div>
+    <div class="card"><h3><svg viewBox="0 0 24 24"><path d="M7 20V4M3 8l4-4 4 4M17 4v16M21 16l-4 4-4-4"/></svg>파일 전송 · 서버 → 서버</h3>
+      <p>세션마다 SCP(기본)·SFTP·고속 병렬 중 선택, 병렬은 SSH 연결 2~16개로 10G망을 채웁니다. 파일을 다른 패널에 끌어 놓으면 서버에서 서버로, 브로드캐스트 그룹 전체에 한 번에.</p></div>
+    <div class="card"><h3><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18M3 12h18"/></svg>화면 분할 · 브로드캐스트</h3>
+      <p>탭마다 접속창 최대 10개. 흩어진 창은 한 목록에서 보고 한 번에 합치기. 그룹 6개로 같은 입력을 동시에, 탭·분할·연결은 작업 공간으로 저장·복원.</p></div>
+    <div class="card"><h3><svg viewBox="0 0 24 24"><circle cx="12" cy="4" r="1.6"/><path d="M4 8.5l8 1.5 8-1.5M12 10v4M12 14l-4 7M12 14l4 7"/></svg>누구나 쓰기 쉬운 접근성</h3>
+      <p>모든 기능을 메뉴 막대와 단축키로, 큰 컨트롤 모드와 고대비 테마, VoiceOver 상태 알림. 그룹은 색과 번호로 함께 표시합니다.</p></div>
+  </div>
+  <div class="stats"><div><b>10 <small>개 × 탭</small></b>탭마다 동시 접속창</div><div><b>1.25 <small>GB/s</small></b>병렬 4연결 내려받기 (로컬 측정)</div><div><b>3 <small>가지</small></b>세션별 전송 방식</div><div><b>0 <small>개</small></b>파일에 저장되는 비밀번호</div></div>
+  <footer><span>MoxaTerm 제품 소개</span><span>1 / 2</span></footer>
+</section>
+<section class="page">
+  <div class="top"><h2>전체 기능</h2><span><img src="images/icon.png" alt="">MoxaTerm 1.4</span></div>
+  <div class="shots">
+    <div><div class="shot"><img src="images/folders.jpg" alt="이동한 폴더 목록"></div><p class="cap">제목을 누르면 이동했던 폴더로 바로.</p></div>
+    <div><div class="shot"><img class="term" src="images/x11-terminal.jpg" alt="서버에서 xclock 실행"><img class="clock" src="images/x11-clock.jpg" alt="Mac 에 뜬 xclock 창"></div><p class="cap">X11: 서버 프로그램의 창이 내 Mac 에.</p></div>
+    <div><div class="shot"><img src="images/send.jpg" alt="다른 패널로 보내기 창"></div><p class="cap">서버 → 서버로 바로, 그룹에 한 번에.</p></div>
+  </div>
+  <div class="cols">
+    <div>
+      <h3>접속 · 계정</h3><ul>
+        <li>빠른 접속(⌘L): <code>user@host:port</code> 나 ssh 명령을 그대로</li>
+        <li><b>LinkShare 연동</b>: 기기 메뉴의 ‘SSH 연결’을 누르면 한 탭에 모아 열기</li>
+        <li>세션 저장: 중첩 폴더·색·메모·시작 폴더·출력 로그</li>
+        <li>인증: 자동, 비밀번호, 키 파일, SSH 에이전트, OTP</li>
+        <li>자동 로그인: 비밀번호는 키체인에만, Touch ID 확인 선택</li>
+        <li>서버 키 지문 확인, 바뀌면 경고</li>
+        <li>가져오기: ~/.ssh/config, MobaXterm 세션</li>
+        <li>끊기면 Enter·⌘R 로 다시 연결, keep-alive</li>
+        <li>접속 후 스크립트: 보관함에 저장, 세션마다 켜기, 메뉴로 다시 실행</li></ul>
+      <h3>터미널</h3><ul>
+        <li>선택하면 복사, 우클릭 붙여넣기</li>
+        <li>글꼴·크기(⌘+/⌘−), 테마 4종, 찾기 ⌘F, 지우기 ⌘K</li>
+        <li>이 Mac 의 로컬 셸 탭(⌘T), Finder 서비스에서 폴더를 바로 열기</li>
+        <li>이동한 폴더 기록(⌘⇧H): 탭의 모든 패널이 함께 씀</li></ul>
+    </div>
+    <div>
+      <h3>파일 전송</h3><ul>
+        <li>세션마다 SCP(기본)·SFTP·고속 병렬. scp 없으면 SFTP 로 자동 전환</li>
+        <li>여러 개·폴더 통째, Finder 끌어 놓기, 대기열</li>
+        <li>원격 파일 편집: 저장하면 자동 업로드</li>
+        <li>폴더 따라가기, 이름·권한·삭제·새 폴더</li></ul>
+      <h3>서버 → 서버 보내기</h3><ul>
+        <li>끌어 놓기·우클릭·⌘⌥T, 다른 창도</li>
+        <li>Mac 메모리로 중계, 큰 파일은 병렬</li>
+        <li>그룹 전체에 동시에, 실패만 다시</li>
+        <li>같은 서버는 cp -a, 키 있으면 직접</li>
+        <li>같은 이름 3가지, sha256 비교</li></ul>
+      <h3>포워딩 · 보안</h3><ul>
+        <li>세션별 터널(로컬 포트 → 원격 호스트:포트), 스위치로 켜고 끄기</li>
+        <li>X11 포워딩(ssh -Y): 서버 프로그램의 창을 Mac 에 (XQuartz 필요)</li>
+        <li>저장된 서버 키 관리, 비밀번호는 파일에 남기지 않음</li>
+        <li>LinkShare 요청은 승인한 기기만 바로, 나머지는 접속 전에 확인</li></ul>
+    </div>
+    <div>
+      <h3>화면 분할 · 작업 공간</h3><ul>
+        <li>탭마다 접속창 10개, 탭·창 수는 무제한</li>
+        <li>열린 창 목록(⌘⌥4): 모든 창·탭·패널을 한눈에</li>
+        <li>모든 창 합치기(⌃⌘M), 탭을 새 창·다른 창으로, 패널을 새 탭으로</li>
+        <li>분할 ⌘D·⌘⇧D, 균등 ⌘⌥E, 최대화 ⌘⇧↩, 끌어서 자리 바꾸기</li>
+        <li>브로드캐스트: 끔·같은 그룹·탭 전체, 그룹 1~6</li>
+        <li>여러 세션·폴더를 격자로 한 번에 열기</li>
+        <li>작업 공간 저장(⌘⌥S): 탭·분할 비율·연결·그룹·폴더</li>
+        <li>마지막 작업 공간을 창마다 자동 복원</li></ul>
+      <h3>접근성</h3><ul>
+        <li>큰 버튼, 모든 아이콘에 이름·툴팁</li>
+        <li>모든 기능을 메뉴·단축키로(⌘/ 모음)</li>
+        <li>큰 컨트롤 모드, 고대비 테마</li>
+        <li>VoiceOver 상태 알림, 화면 읽기 모드</li>
+        <li>색만으로 구분하지 않음(번호·아이콘·글자)</li></ul>
+    </div>
+  </div>
+  <div class="bottom">
+    <div><h3>전송 방식 비교</h3>
+      <table><tr><th>방식</th><th>이럴 때</th><th>1GB 올리기 / 내려받기</th></tr>
+        <tr><td>SCP (기본)</td><td>대부분의 서버</td><td>423 / 434 MB/s</td></tr>
+        <tr><td>SFTP</td><td>scp 가 막힌 서버</td><td>347 / 384 MB/s</td></tr>
+        <tr class="best"><td>고속 병렬 ×4</td><td>10G망, 32MB 넘는 파일</td><td>1,112 / 1,251 MB/s</td></tr></table>
+      <p class="note">이 Mac 안의 sshd 로 1GB 파일을 보내 잰 값입니다. 실제 속도는 네트워크와 서버 CPU 에 따라 다릅니다. 파일 목록·폴더 작업은 늘 SFTP 를 씁니다.</p></div>
+    <div class="req"><h3>요구 사항 · 설치</h3>
+      <p><b>macOS</b> 14 (Sonoma) 이상</p><p><b>Mac</b> Apple 실리콘 (M1 이후) 전용</p>
+      <p><b>설치</b> DMG(약 5MB)를 열고 앱을 응용 프로그램 폴더로 끌어 놓기</p>
+      <p><b>데이터</b> 세션·작업 공간·스크립트는 내 Mac 에, 비밀번호는 macOS 키체인에</p></div>
+  </div>
+  <footer><span>MoxaTerm 제품 소개</span><span>2 / 2</span></footer>
+</section>
+</body>
+</html>
