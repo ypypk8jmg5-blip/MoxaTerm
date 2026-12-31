@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 배포 패키지 만들기: Release 유니버설 빌드(Apple 실리콘 + Intel) → 서명 → DMG
+# 배포 패키지 만들기: Release 빌드(Apple 실리콘 전용) → 서명 → DMG
 #
 # 두 가지 방식이 있다.
 #
@@ -49,10 +49,10 @@ else
              OTHER_CODE_SIGN_FLAGS="--timestamp --options=runtime")
 fi
 
-echo "==> Release 빌드 (arm64 + x86_64)"
+echo "==> Release 빌드 (arm64)"
 xcodebuild -project MoxaTerm.xcodeproj -scheme MoxaTerm -configuration Release \
   -derivedDataPath "$OUT/dd" -destination 'generic/platform=macOS' \
-  -skipPackagePluginValidation ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
+  -skipPackagePluginValidation ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
   DEPLOYMENT_POSTPROCESSING=YES STRIP_INSTALLED_PRODUCT=YES STRIP_STYLE=non-global \
   DEBUG_INFORMATION_FORMAT=dwarf-with-dsym \

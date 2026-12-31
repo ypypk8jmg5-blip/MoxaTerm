@@ -6,6 +6,14 @@ enum AboutInfo {
     static let repository = URL(string: "https://github.com/ypypk8jmg5-blip/MoxaTerm")!
     static let issues = URL(string: "https://github.com/ypypk8jmg5-blip/MoxaTerm/issues")!
 
+    /// 화면에 보여 주는 버전. 예: "1.4.0 (23)" — 괄호 안은 빌드 번호. 값은 project.yml 과 release.sh 에서 온다.
+    static let version: String = {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
+        guard let build = info?["CFBundleVersion"] as? String else { return short }
+        return "\(short) (\(build))"
+    }()
+
     /// 함께 배포되는 오픈 소스 (이름, 라이선스, 주소)
     static let thirdParty: [(String, String, String)] = [
         ("SwiftTerm", "MIT", "https://github.com/migueldeicaza/SwiftTerm"),

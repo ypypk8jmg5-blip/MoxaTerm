@@ -69,6 +69,11 @@ struct WindowRoot: View {
                 if let dirs = FinderService.shared.takePending() {
                     workspace.openLocalTabs(in: dirs)
                 }
+                let links = LinkShareLink.shared.takePending()
+                if !links.isEmpty {
+                    // 창이 다 그려진 뒤에 확인 창을 띄운다
+                    DispatchQueue.main.async { links.forEach(workspace.openFromLinkShare) }
+                }
             }
     }
 }
@@ -96,7 +101,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
         // Finder › 서비스 › MoxaTerm에서 새 탭 열기 / 새 MoxaTerm 창 열기
-        MainActor.assumeIsolated { FinderService.shared.register() }
+        MainActor.assumeIsolated {
+            FinderService.shared.register()
+            LinkShareLink.shared.register()
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
