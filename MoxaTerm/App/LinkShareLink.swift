@@ -4,7 +4,7 @@ import AppKit
 ///   moxaterm://connect?host=192.168.0.10&port=22&user=sam&name=작업실
 /// 주소 형식은 Info.plist 의 CFBundleURLTypes (project.yml) 에 있다.
 ///
-/// 웹페이지도 이런 주소를 열 수 있다. 그래서 저장되지 않은 서버는 먼저 확인을 받고,
+/// 웹페이지도 이런 주소를 열 수 있다. 그래서 LinkShare 폴더에 없는 서버는 (다른 폴더에 저장돼 있어도) 먼저 확인을 받고,
 /// 주소·포트·사용자·이름 말고는(비밀번호, 키, 명령) 받지 않는다.
 @MainActor
 final class LinkShareLink: NSObject {
@@ -77,7 +77,10 @@ final class LinkShareLink: NSObject {
     }
 
     enum Match: Equatable {
+        /// LinkShare 폴더에 있다: 전에 확인을 받았으므로 묻지 않는다
         case saved(SessionProfile)
+        /// 사용자가 다른 폴더에 저장해 둔 서버. 저장된 비밀번호와 ‘접속 후 실행’이 쓰이므로 매번 확인을 받는다
+        case savedElsewhere(SessionProfile)
         /// LinkShare 폴더에 같은 기기가 있지만 주소가 다르다 (공유기가 IP 를 바꾼 경우)
         case moved(SessionProfile)
         case unknown
@@ -85,7 +88,8 @@ final class LinkShareLink: NSObject {
 
     nonisolated static func match(_ p: SessionProfile, in profiles: [SessionProfile]) -> Match {
         let same = profiles.filter { $0.host.lowercased() == p.host.lowercased() && $0.port == p.port && $0.username == p.username }
-        if let s = same.first(where: { $0.folder == folder }) ?? same.first { return .saved(s) }
+        if let s = same.first(where: { $0.folder == folder }) { return .saved(s) }
+        if let s = same.first { return .savedElsewhere(s) }
         if !p.name.isEmpty, let s = profiles.first(where: { $0.folder == folder && $0.name == p.name && $0.username == p.username }) {
             return .moved(s)
         }
@@ -97,6 +101,9 @@ extension Workspace {
     func openFromLinkShare(_ request: SessionProfile) {
         switch LinkShareLink.match(request, in: store.profiles) {
         case .saved(let p):
+            openInLinkShareTab(p)
+        case .savedElsewhere(let p):
+            guard ask("저장된 서버 ‘\(p.displayName)’에 접속할까요?", "\(p.address)\n\n이 세션에 저장된 로그인 정보와 ‘접속 후 실행’ 설정을 그대로 씁니다. LinkShare에서 직접 누른 것이 아니면 취소하세요.") else { return }
             openInLinkShareTab(p)
         case .moved(var p):
             guard ask("‘\(p.displayName)’의 주소가 바뀌었습니다", "예전 주소: \(p.address)\n새 주소: \(request.address)\n\nLinkShare에서 직접 누른 것이 맞으면 접속하세요.") else { return }

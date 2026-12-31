@@ -60,7 +60,8 @@ enum SelfTest {
         guard let p else { exit(1) }
         var other = p; other.id = UUID(); other.folder = "운영"
         var moved = p; moved.id = UUID(); moved.host = "192.168.0.99"
-        check("저장된 세션", LinkShareLink.match(p, in: [other]) == .saved(other))
+        check("LinkShare 폴더의 세션은 바로 접속", LinkShareLink.match(p, in: [other, p]) == .saved(p))
+        check("다른 폴더의 세션은 확인", LinkShareLink.match(p, in: [other]) == .savedElsewhere(other))
         check("바뀐 주소", LinkShareLink.match(p, in: [moved]) == .moved(moved))
         check("처음 보는 서버", LinkShareLink.match(p, in: []) == .unknown)
         exit(failed == 0 ? 0 : 1)

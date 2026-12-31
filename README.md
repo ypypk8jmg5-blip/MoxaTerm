@@ -30,7 +30,7 @@ MobaXterm 스타일의 macOS용 SSH / SFTP 클라이언트. Linux Terminator 의
 - 인증: 자동(에이전트 → 키 → 비밀번호), 비밀번호, 키 파일(패스프레이즈), SSH 에이전트, keyboard-interactive(OTP)
 - 자동 로그인: 비밀번호·패스프레이즈는 macOS 키체인에만 저장, 선택적으로 Touch ID 확인. 모든 세션의 비밀값을 키체인 항목 하나에 모아 두어, 새 버전에서도 키체인 확인은 한 번만 뜹니다
 - 서버 키 확인: 처음 접속 시 지문 확인, 키가 바뀌면 경고 (`~/.ssh/known_hosts` 도 읽음)
-- LinkShare 연동: LinkShare의 기기 메뉴에서 ‘SSH 연결’을 누르면 `LinkShare` 탭 하나에 분할 창으로 모아 열림. 처음 보는 서버는 확인을 받고 세션 목록의 `LinkShare` 폴더에 저장하며, 이 폴더에서 접속해도 같은 탭에 열림 (`moxaterm://connect?host=…&port=…&user=…&name=…`, 비밀번호·키·명령은 받지 않음)
+- LinkShare 연동: LinkShare의 기기 메뉴에서 ‘SSH 연결’을 누르면 `LinkShare` 탭 하나에 분할 창으로 모아 열림. 처음 보는 서버는 확인을 받고 세션 목록의 `LinkShare` 폴더에 저장하며, 다른 폴더에 저장된 서버는 접속할 때마다 확인을 받음. `LinkShare` 폴더의 세션은 묻지 않고 접속하고, 이 폴더에서 접속해도 같은 탭에 열림 (`moxaterm://connect?host=…&port=…&user=…&name=…`, 비밀번호·키·명령은 받지 않음)
 - 가져오기: `~/.ssh/config`, MobaXterm `.mxtsessions`
 - 끊기면 Enter 또는 ⌘R 로 다시 연결, keep-alive
 - 접속 후 실행(스크립트): 설정 › 스크립트 보관함에 저장해 두고 세션마다 켜기 + 세션 전용 명령. 로그인 직후 차례로 입력하며, 패널 › 스크립트 실행 / 우클릭 메뉴로 언제든 다시 실행
